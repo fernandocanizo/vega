@@ -120,7 +120,10 @@ pub const DESIGN_KEYS: &[(&str, &str)] = &[
         "→",
         "Expand a node; once expanded, or on a field, open its type",
     ),
-    ("←", "Collapse a node, or go to its parent"),
+    (
+        "←",
+        "Collapse a node, or go to its parent; on an opened type, go back",
+    ),
     (
         "Space",
         "Select or unselect a field, then move to the next one",
@@ -1436,8 +1439,14 @@ impl App {
         }
     }
 
+    /// Left: collapses an expanded node, or goes to its parent. On the root of a type
+    /// opened from a row it goes back to that row instead, leaving the type as it is.
     fn collapse_or_go_up(&mut self) {
         let rows = self.design_rows();
+        if !self.back.is_empty() && self.design.as_ref().is_some_and(|d| d.cursor == 0) {
+            self.leave_design();
+            return;
+        }
         let Some(design) = self.design.as_mut() else {
             return;
         };
@@ -2853,6 +2862,28 @@ mod tests {
         assert_eq!(row_labels(&app)[0], "me: User");
         press(&mut app, KeyCode::Esc);
         assert!(app.design.is_none());
+    }
+
+    #[test]
+    fn left_on_the_root_of_an_opened_type_goes_back() {
+        let mut app = design_app();
+        open_me(&mut app);
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Down); // role: Role
+        }
+        press(&mut app, KeyCode::Right); // open Role
+        press(&mut app, KeyCode::Down); // ADMIN
+        press(&mut app, KeyCode::Left); // go to the root
+        assert_eq!(row_labels(&app)[0], "Role (ENUM)");
+        assert_eq!(app.design.as_ref().unwrap().cursor, 0);
+
+        press(&mut app, KeyCode::Left); // back to the query
+        let design = app.design.as_ref().unwrap();
+        assert_eq!(design.root.key(), "Query.me");
+        assert_eq!(design.cursor, 3);
+
+        press(&mut app, KeyCode::Right); // the type is shown expanded again
+        assert_eq!(row_labels(&app), ["Role (ENUM)", "ADMIN", "VIEWER"]);
     }
 
     #[test]
