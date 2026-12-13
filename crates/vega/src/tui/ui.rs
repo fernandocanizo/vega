@@ -610,12 +610,58 @@ fn draw_query(frame: &mut Frame, area: Rect, app: &App) {
         .enumerate()
         .map(|(index, row)| variable_item(row, if index == cursor { edit } else { None }))
         .collect();
-    let list = List::new(items).block(block).highlight_style(focus_style());
+    let inner = block.inner(parts[1]);
+    frame.render_widget(block, parts[1]);
+    let focused = has_focus(app, Focus::Variables);
+    let help = if focused {
+        variable_help_lines(app, usize::from(inner.width))
+    } else {
+        Vec::new()
+    };
+    // The list keeps at least one row.
+    let help_height = u16::try_from(help.len())
+        .unwrap_or(u16::MAX)
+        .min(inner.height.saturating_sub(1));
+    let areas =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(help_height)]).split(inner);
+
+    let list = List::new(items).highlight_style(focus_style());
     let mut state = ListState::default();
-    if has_focus(app, Focus::Variables) {
+    if focused {
         state.select(Some(cursor));
     }
-    frame.render_stateful_widget(list, parts[1], &mut state);
+    frame.render_stateful_widget(list, areas[0], &mut state);
+    frame.render_widget(Paragraph::new(help), areas[1]);
+}
+
+/// The foot of the Variables pane: why the highlighted value cannot be sent (red, on at
+/// most two lines, so a long value never hides it), then how to write one.
+fn variable_help_lines(app: &App, width: usize) -> Vec<Line<'static>> {
+    const REASON_LINES: usize = 2;
+    let Some(help) = app.variable_help() else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    if let Some(reason) = help.reason.filter(|_| width > 0) {
+        let red = Style::default().fg(Color::Red);
+        let text: Vec<char> = format!("← {reason}").chars().collect();
+        let mut chunks = text.chunks(width);
+        for index in 0..REASON_LINES {
+            let Some(chunk) = chunks.next() else {
+                break;
+            };
+            let mut line: String = chunk.iter().collect();
+            if index + 1 == REASON_LINES && chunks.len() > 0 {
+                line = clip(&format!("{line}…"), width);
+            }
+            lines.push(Line::styled(line, red));
+        }
+    }
+    lines.push(Line::styled(
+        clip(&help.tip, width),
+        Style::default().fg(Color::DarkGray),
+    ));
+    lines
 }
 
 /// `$name: Type = value`, with a dim note for an empty optional and a red reason for a
@@ -1563,6 +1609,43 @@ mod tests {
         let row = rows.iter().find(|row| row.contains("Variables")).unwrap();
         assert!(row.contains("Enter save · Esc cancel"), "{row}");
         assert!(!row.contains("Enter edit"), "{row}");
+    }
+
+    #[test]
+    fn the_variables_pane_shows_a_tip_and_the_reason_below_a_long_value() {
+        use ratatui::crossterm::event::KeyCode;
+        let mut app = design_app_on("postcreate");
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Char(' ')); // id
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Tab);
+        let text = screen(&render(&app, 1_000));
+        assert!(
+            text.contains(r#"JSON object: {"title": String!}"#),
+            "{text}"
+        );
+
+        press_key(&mut app, KeyCode::Enter);
+        let long = format!("[\"{}\"]", "a".repeat(80));
+        for c in long.chars() {
+            press_key(&mut app, KeyCode::Char(c));
+        }
+        let text = screen(&render(&app, 1_000));
+        assert!(
+            text.contains("expected an object of type PostInput"),
+            "{text}"
+        );
+        press_key(&mut app, KeyCode::Enter);
+        let text = screen(&render(&app, 1_000));
+        assert!(
+            text.contains("expected an object of type PostInput"),
+            "{text}"
+        );
+
+        press_key(&mut app, KeyCode::BackTab);
+        let text = screen(&render(&app, 1_000));
+        assert!(!text.contains("JSON object"), "{text}");
     }
 
     #[test]

@@ -61,6 +61,74 @@ pub fn editor_for(schema: &Schema, ty: &TypeRef) -> Editor {
     }
 }
 
+/// How to write a value of type `ty`, for a tip next to the editor.
+pub fn tip(schema: &Schema, ty: &TypeRef) -> String {
+    let ty = strip_non_null(ty);
+    let name = ty.name.as_deref().unwrap_or_default();
+    match (ty.kind, name) {
+        (TypeKind::InputObject, _) => format!("JSON object: {}", shape(schema, ty)),
+        (TypeKind::List, _) => {
+            let item = ty.of_type.as_deref().map(TypeRef::render);
+            format!(
+                "JSON list of {}: {}",
+                item.unwrap_or_default(),
+                shape(schema, ty)
+            )
+        }
+        (TypeKind::Enum, _) => format!("one of: {}", enum_names(schema, name).join(", ")),
+        (_, "Boolean") => "true or false".to_string(),
+        (_, "Int") => "a whole number".to_string(),
+        (_, "Float") => "a number".to_string(),
+        (_, "String") => "text, no quotes needed".to_string(),
+        (_, "ID") => "an ID, no quotes needed".to_string(),
+        _ => format!("a {name} value, no quotes needed"),
+    }
+}
+
+/// What the JSON of a list or an input object looks like: the fields of an object with
+/// their types, and two sample items for a list.
+fn shape(schema: &Schema, ty: &TypeRef) -> String {
+    let ty = strip_non_null(ty);
+    let name = ty.name.as_deref().unwrap_or_default();
+    match ty.kind {
+        TypeKind::InputObject => {
+            let fields: Vec<String> = schema
+                .type_by_name(name)
+                .and_then(|found| found.input_fields.as_ref())
+                .into_iter()
+                .flatten()
+                .map(|field| format!("\"{}\": {}", field.name, field.ty.render()))
+                .collect();
+            format!("{{{}}}", fields.join(", "))
+        }
+        TypeKind::List => {
+            let Some(item) = ty.of_type.as_deref().map(strip_non_null) else {
+                return "[…]".to_string();
+            };
+            let item_name = item.name.as_deref().unwrap_or_default();
+            let (first, second) = match (item.kind, item_name) {
+                (TypeKind::InputObject, _) => return format!("[{}]", shape(schema, item)),
+                (TypeKind::List, _) => return "[[…], […]]".to_string(),
+                (TypeKind::Enum, _) => {
+                    let names = enum_names(schema, item_name);
+                    let quoted = |index: usize| {
+                        names
+                            .get(index)
+                            .map_or_else(|| "\"…\"".to_string(), |name| format!("\"{name}\""))
+                    };
+                    (quoted(0), quoted(1))
+                }
+                (_, "Int") => ("1".to_string(), "2".to_string()),
+                (_, "Float") => ("1.5".to_string(), "2.5".to_string()),
+                (_, "Boolean") => ("true".to_string(), "false".to_string()),
+                _ => ("\"…\"".to_string(), "\"…\"".to_string()),
+            };
+            format!("[{first}, {second}]")
+        }
+        _ => String::new(),
+    }
+}
+
 /// The state of `def` given the text typed for it (`None` when nothing was typed).
 pub fn state(schema: &Schema, def: &VariableDef, raw: Option<&str>) -> State {
     let text = raw.unwrap_or_default();
@@ -303,6 +371,71 @@ mod tests {
         ];
         for (name, raw, expected) in cases {
             assert_eq!(state_of(name, raw), expected, "{name} = {raw}");
+        }
+    }
+
+    fn tip_of(name: &str) -> String {
+        let (schema, query) = users();
+        let def = query.variables.iter().find(|v| v.name == name).unwrap();
+        tip(&schema, &def.type_ref)
+    }
+
+    #[test]
+    fn tips_say_how_to_write_a_value_of_each_kind_of_type() {
+        assert_eq!(tip_of("role"), "one of: ADMIN, VIEWER");
+        assert_eq!(tip_of("active"), "true or false");
+        assert_eq!(tip_of("floor"), "a number");
+        assert_eq!(tip_of("limit"), "a whole number");
+        assert_eq!(tip_of("ids"), r#"JSON list of ID!: ["…", "…"]"#);
+        assert_eq!(tip_of("filter"), r#"JSON object: {"title": String!}"#);
+
+        let schema = design_schema();
+        let scalar = |name: &str| TypeRef {
+            kind: TypeKind::Scalar,
+            name: Some(name.to_string()),
+            of_type: None,
+        };
+        assert_eq!(tip(&schema, &scalar("ID")), "an ID, no quotes needed");
+        assert_eq!(tip(&schema, &scalar("String")), "text, no quotes needed");
+        assert_eq!(
+            tip(&schema, &scalar("DateTime")),
+            "a DateTime value, no quotes needed"
+        );
+    }
+
+    #[test]
+    fn list_tips_show_items_of_the_right_kind() {
+        let schema = design_schema();
+        let list_of = |kind: TypeKind, name: &str| TypeRef {
+            kind: TypeKind::List,
+            name: None,
+            of_type: Some(Box::new(TypeRef {
+                kind,
+                name: Some(name.to_string()),
+                of_type: None,
+            })),
+        };
+        let cases = [
+            (TypeKind::Scalar, "Int", "JSON list of Int: [1, 2]"),
+            (TypeKind::Scalar, "Float", "JSON list of Float: [1.5, 2.5]"),
+            (
+                TypeKind::Scalar,
+                "Boolean",
+                "JSON list of Boolean: [true, false]",
+            ),
+            (
+                TypeKind::Enum,
+                "Role",
+                r#"JSON list of Role: ["ADMIN", "VIEWER"]"#,
+            ),
+            (
+                TypeKind::InputObject,
+                "PostInput",
+                r#"JSON list of PostInput: [{"title": String!}]"#,
+            ),
+        ];
+        for (kind, name, expected) in cases {
+            assert_eq!(tip(&schema, &list_of(kind, name)), expected);
         }
     }
 

@@ -253,6 +253,15 @@ pub enum Edit {
     Choice { options: Vec<String>, index: usize },
 }
 
+/// What the Variables pane says about the highlighted variable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VariableHelp {
+    /// Why the value, or the text being typed, cannot be sent.
+    pub reason: Option<String>,
+    /// How to write a value of the variable's type.
+    pub tip: String,
+}
+
 /// One line of the Variables pane.
 #[derive(Debug, Clone)]
 pub struct VariableRow {
@@ -1388,6 +1397,30 @@ impl App {
             .collect()
     }
 
+    /// The tip for the highlighted variable and what is wrong with its value, while the
+    /// Variables pane has the focus. Text being typed is checked as it is typed.
+    pub fn variable_help(&self) -> Option<VariableHelp> {
+        let design = self
+            .design
+            .as_ref()
+            .filter(|design| design.focus == Focus::Variables)?;
+        let rows = self.variable_rows();
+        let row = rows.get(design.var_cursor.min(rows.len().saturating_sub(1)))?;
+        let state = match &design.edit {
+            Some(Edit::Text(buffer)) => variables::state(&self.schema, &row.def, Some(buffer)),
+            Some(Edit::Choice { .. }) => State::Unset,
+            None => row.state.clone(),
+        };
+        let reason = match state {
+            State::Invalid(reason) => Some(reason),
+            _ => None,
+        };
+        Some(VariableHelp {
+            reason,
+            tip: variables::tip(&self.schema, &row.def.type_ref),
+        })
+    }
+
     fn focused(&self, focus: Focus) -> bool {
         self.design
             .as_ref()
@@ -1958,6 +1991,39 @@ mod tests {
             app.pane_hints(Focus::Variables)[0],
             "↑↓ choose · Enter save · Esc cancel"
         );
+    }
+
+    #[test]
+    fn variable_help_explains_the_highlighted_variable_only_with_focus() {
+        let mut app = design_app();
+        node_variables(&mut app);
+        let help = app.variable_help().unwrap();
+        assert_eq!(help.tip, "an ID, no quotes needed");
+        assert_eq!(help.reason.as_deref(), Some("required"));
+
+        press(&mut app, KeyCode::BackTab);
+        assert!(app.variable_help().is_none());
+    }
+
+    #[test]
+    fn variable_help_checks_the_value_while_it_is_typed() {
+        let mut app = design_app();
+        users_variables(&mut app);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down); // floor: Float
+        assert_eq!(app.variable_help().unwrap().reason, None);
+
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "1x");
+        let help = app.variable_help().unwrap();
+        assert_eq!(help.tip, "a number");
+        assert_eq!(help.reason.as_deref(), Some("expected a number"));
+
+        press(&mut app, KeyCode::Backspace);
+        assert_eq!(app.variable_help().unwrap().reason, None);
+
+        press(&mut app, KeyCode::Esc); // nothing was saved
+        assert_eq!(app.variable_help().unwrap().reason, None);
     }
 
     #[test]
