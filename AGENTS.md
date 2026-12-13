@@ -46,6 +46,7 @@ Design spec: `docs/superpowers/specs/2026-10-21-vega-design.md`. Plans: `docs/su
 - Body (optional, separated by a blank line): explain why when it is not obvious from the diff. Wrap every line at 72 characters. Wrap with `fmt -w 72` (coreutils) or `fold -s -w 72`.
 - Say what the commit does. Never reference plans, specs, tasks, steps or sections, and never add co-author, "generated with" or any other AI attribution lines.
 - The `githooks/commit-msg` hook rejects messages that break these rules. Enable hooks once with `just hooks`.
+- After every change, write the commit message for it to `commit-msg.txt` in the repository root. Always overwrite the file: it holds only the message for the changes not yet committed. Do not commit; the maintainer commits with `git commit -F commit-msg.txt`.
 
 ## Versioning
 

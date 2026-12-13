@@ -3,3 +3,6 @@
 
 # build stuff
 target/*
+
+# AI-built commit message
+commit-msg.txt
