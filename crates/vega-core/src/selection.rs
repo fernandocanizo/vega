@@ -253,6 +253,30 @@ fn field_at<'a>(schema: &'a Schema, root: &TreeRoot, path: &[Seg]) -> Option<&'a
     }
 }
 
+/// The name of the type behind the node at `path`: what a field, an input field or an
+/// argument returns, the type of a branch, or the root's own type. `args` groups and
+/// enum values stand for no type.
+pub fn type_name_at<'a>(schema: &'a Schema, root: &TreeRoot, path: &[Seg]) -> Option<&'a str> {
+    match path.split_last() {
+        None => root.start_type(schema)?.name.as_deref(),
+        Some((Seg::Args, _)) => None,
+        Some((Seg::Arg(name), group)) => {
+            let (_, owner) = group.split_last()?;
+            field_at(schema, root, owner)?
+                .args
+                .iter()
+                .find(|arg| arg.name == *name)?
+                .ty
+                .named()
+        }
+        Some((Seg::Branch(name), _)) => schema.type_by_name(name)?.name.as_deref(),
+        Some((Seg::Field(name), parent)) => {
+            let (ty, _) = resolve(schema, root, parent)?;
+            field_type_name(ty, name)
+        }
+    }
+}
+
 /// The arguments of the field that owns the `args` group at `group`.
 fn arg_nodes(schema: &Schema, root: &TreeRoot, group: &[Seg]) -> Vec<Node> {
     let owner = &group[..group.len() - 1];
@@ -1269,5 +1293,32 @@ mod tests {
         assert!(mixed.has_all_of(&full));
         mixed.remove_all_of(&full);
         assert!(mixed.is_empty());
+    }
+
+    #[test]
+    fn type_name_at_names_the_type_behind_each_kind_of_node() {
+        let schema = design_schema();
+        let me = root(&schema, "Query.me");
+        assert_eq!(type_name_at(&schema, &me, &[]), Some("User"));
+        assert_eq!(type_name_at(&schema, &me, &[field("role")]), Some("Role"));
+        assert_eq!(
+            type_name_at(&schema, &me, &[field("friends"), field("friends")]),
+            Some("User")
+        );
+
+        let users = root(&schema, "Query.users");
+        let filter = [Seg::Args, Seg::Arg("filter".to_string())];
+        assert_eq!(type_name_at(&schema, &users, &filter), Some("PostInput"));
+        assert_eq!(type_name_at(&schema, &users, &[Seg::Args]), None);
+
+        let search = root(&schema, "Query.search");
+        assert_eq!(
+            type_name_at(&schema, &search, &[branch("User")]),
+            Some("User")
+        );
+
+        let role = root(&schema, "Role");
+        assert_eq!(type_name_at(&schema, &role, &[]), Some("Role"));
+        assert_eq!(type_name_at(&schema, &role, &[field("ADMIN")]), None);
     }
 }

@@ -116,7 +116,10 @@ pub const DESIGN_KEYS: &[(&str, &str)] = &[
     ("↑ / ↓", "Move through the tree"),
     ("PgUp / PgDn", "Move ten rows"),
     ("Ctrl-Home / Ctrl-End", "Go to the first or last row"),
-    ("→", "Expand a node, or step into it"),
+    (
+        "→",
+        "Expand a node; once expanded, or on a field, open its type",
+    ),
     ("←", "Collapse a node, or go to its parent"),
     (
         "Space",
@@ -147,7 +150,10 @@ pub const DESIGN_KEYS: &[(&str, &str)] = &[
     ),
     ("Paste", "Import a query, replacing the current one"),
     ("r", "Run the query"),
-    ("Esc", "Back to the results"),
+    (
+        "Esc",
+        "Back to where a type was opened from, or to the results",
+    ),
     ("q / Ctrl-Q", "Quit"),
     ("Ctrl-R", "Refresh the schema"),
     ("Ctrl-K", "Open the connection (endpoint and credentials)"),
@@ -289,6 +295,9 @@ pub struct App {
     pub hit_index: usize,
     pub design: Option<DesignState>,
     sessions: HashMap<String, DesignState>,
+    /// The trees left behind by opening a type from a row, oldest first. Esc returns
+    /// to the last one.
+    back: Vec<TreeRoot>,
     pub refresh: RefreshState,
     pub should_quit: bool,
     pub help_open: bool,
@@ -358,6 +367,7 @@ impl App {
             hit_index: 0,
             design: None,
             sessions: HashMap::new(),
+            back: Vec::new(),
             refresh: RefreshState::Idle,
             should_quit: false,
             help_open: false,
@@ -545,6 +555,7 @@ impl App {
         self.hit_index = 0;
         self.design = None;
         self.sessions.clear();
+        self.back.clear();
         self.confirm = None;
         self.pending_import = None;
         self.help_open = false;
@@ -827,7 +838,7 @@ impl App {
             KeyCode::Up => self.move_cursor(-1),
             KeyCode::PageDown => self.move_cursor(PAGE as isize),
             KeyCode::PageUp => self.move_cursor(-(PAGE as isize)),
-            KeyCode::Right => self.expand_or_step_in(),
+            KeyCode::Right => self.expand_or_open_type(),
             KeyCode::Left => self.collapse_or_go_up(),
             _ => {}
         }
@@ -1058,6 +1069,7 @@ impl App {
         let label = found.operation.label();
         let root = TreeRoot::Operation(found.operation);
         self.sessions.remove(&root.key());
+        self.back.clear();
         let mut design = DesignState::new(root);
         for path in found
             .selection
@@ -1224,18 +1236,51 @@ impl App {
             return;
         };
         if let Some(root) = TreeRoot::parse(&self.schema, &hit.path) {
-            let state = self
-                .sessions
-                .remove(&root.key())
-                .unwrap_or_else(|| DesignState::new(root));
-            self.design = Some(state);
+            self.back.clear();
+            self.open_tree(root);
         }
     }
 
+    /// Shows the tree of `root`, as it was left if it was open before.
+    fn open_tree(&mut self, root: TreeRoot) {
+        let state = self
+            .sessions
+            .remove(&root.key())
+            .unwrap_or_else(|| DesignState::new(root));
+        self.design = Some(state);
+    }
+
+    /// Puts the open tree away, keeping its state for the next time it is opened.
+    fn store_design(&mut self) -> Option<TreeRoot> {
+        let design = self.design.take()?;
+        let root = design.root.clone();
+        self.sessions.insert(root.key(), design);
+        Some(root)
+    }
+
+    /// Esc: back to the tree a type was opened from, or to the search.
     fn leave_design(&mut self) {
-        if let Some(design) = self.design.take() {
-            self.sessions.insert(design.root.key(), design);
+        self.store_design();
+        if let Some(root) = self.back.pop() {
+            self.open_tree(root);
         }
+    }
+
+    /// Opens the definition of the type `name` as its own tree, remembering the way back.
+    fn open_type(&mut self, name: &str) {
+        let root = TreeRoot::Type(name.to_string());
+        if self.schema.type_by_name(name).is_none()
+            || self
+                .design
+                .as_ref()
+                .is_some_and(|design| design.root == root)
+        {
+            return;
+        }
+        if let Some(previous) = self.store_design() {
+            self.back.push(previous);
+        }
+        self.open_tree(root);
     }
 
     fn toggle_under_cursor(&mut self) {
@@ -1366,7 +1411,10 @@ impl App {
         }
     }
 
-    fn expand_or_step_in(&mut self) {
+    /// Right: expands a collapsed node. On a node that is already expanded, or that
+    /// cannot expand, it opens the definition of the node's type; an expanded `args`
+    /// group has no type, so the cursor steps into it.
+    fn expand_or_open_type(&mut self) {
         let rows = self.design_rows();
         let Some(design) = self.design.as_mut() else {
             return;
@@ -1374,11 +1422,12 @@ impl App {
         let Some(row) = rows.get(design.cursor) else {
             return;
         };
-        if !row.node.expandable() {
-            return;
-        }
-        if !row.expanded {
+        if row.node.expandable() && !row.expanded {
             design.expanded.insert(row.node.path.clone());
+        } else if let Some(name) =
+            selection::type_name_at(&self.schema, &design.root, &row.node.path).map(str::to_string)
+        {
+            self.open_type(&name);
         } else if rows
             .get(design.cursor + 1)
             .is_some_and(|next| next.depth > row.depth)
@@ -1460,6 +1509,7 @@ impl App {
         self.confirm = None;
         self.pending_import = None;
         self.sessions.clear();
+        self.back.clear();
         self.refresh = RefreshState::Idle;
         self.rerun_search();
     }
@@ -2686,7 +2736,7 @@ mod tests {
     }
 
     #[test]
-    fn right_expands_then_steps_into_a_composite_and_left_collapses_then_goes_up() {
+    fn right_expands_a_composite_and_left_collapses_then_goes_up() {
         let mut app = design_app();
         open_me(&mut app);
         for _ in 0..4 {
@@ -2698,9 +2748,7 @@ mod tests {
         assert_eq!(app.design_rows().len(), 13);
         assert_eq!(app.design.as_ref().unwrap().cursor, 4);
 
-        press(&mut app, KeyCode::Right); // step into the first child
-        assert_eq!(app.design.as_ref().unwrap().cursor, 5);
-
+        press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Left); // collapsed leaf: go to the parent
         assert_eq!(app.design.as_ref().unwrap().cursor, 4);
 
@@ -2710,16 +2758,45 @@ mod tests {
     }
 
     #[test]
-    fn right_does_nothing_on_leaves_and_recursive_nodes() {
+    fn right_on_an_expanded_composite_opens_its_type_and_esc_comes_back() {
         let mut app = design_app();
         open_me(&mut app);
-        press(&mut app, KeyCode::Down); // id (leaf)
-        press(&mut app, KeyCode::Right);
-        assert_eq!(app.design_rows().len(), 7);
-        assert_eq!(app.design.as_ref().unwrap().cursor, 1);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char(' ')); // select name, the cursor moves to role
+        press(&mut app, KeyCode::Down); // friends: [User!]!
+        press(&mut app, KeyCode::Right); // expand
+        press(&mut app, KeyCode::Right); // open User
+        assert_eq!(row_labels(&app)[0], "User (OBJECT)");
+        assert_eq!(app.design.as_ref().unwrap().cursor, 0);
 
-        // Expand friends, then move to its recursive `friends` child.
+        press(&mut app, KeyCode::Esc);
+        let design = app.design.as_ref().unwrap();
+        assert_eq!(design.root.key(), "Query.me");
+        assert_eq!(design.cursor, 4);
+        assert_eq!(app.design_rows().len(), 13);
+        assert!(design.selection.contains(&[Seg::Field("name".to_string())]));
+
+        press(&mut app, KeyCode::Esc);
+        assert!(app.design.is_none());
+    }
+
+    #[test]
+    fn right_on_a_leaf_opens_its_type() {
+        let mut app = design_app();
+        open_me(&mut app);
         for _ in 0..3 {
+            press(&mut app, KeyCode::Down); // role: Role
+        }
+        press(&mut app, KeyCode::Right);
+        assert_eq!(row_labels(&app), ["Role (ENUM)", "ADMIN", "VIEWER"]);
+    }
+
+    #[test]
+    fn right_on_a_recursive_node_opens_its_type() {
+        let mut app = design_app();
+        open_me(&mut app);
+        for _ in 0..4 {
             press(&mut app, KeyCode::Down);
         }
         press(&mut app, KeyCode::Right);
@@ -2727,9 +2804,77 @@ mod tests {
             press(&mut app, KeyCode::Down);
         }
         assert_eq!(app.design_rows()[8].node.label, "friends: [User!]!");
-        let before = app.design_rows().len();
         press(&mut app, KeyCode::Right);
-        assert_eq!(app.design_rows().len(), before);
+        assert_eq!(row_labels(&app)[0], "User (OBJECT)");
+    }
+
+    #[test]
+    fn right_steps_into_the_args_group_and_opens_the_type_of_an_argument() {
+        let mut app = design_app();
+        type_text(&mut app, "postcreate");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.design_rows()[1].node.label, "args");
+        press(&mut app, KeyCode::Right); // expand the group
+        press(&mut app, KeyCode::Right); // a group has no type: step into it
+        assert_eq!(app.design.as_ref().unwrap().cursor, 2);
+
+        press(&mut app, KeyCode::Right); // input: PostInput!
+        assert_eq!(
+            row_labels(&app),
+            ["PostInput (INPUT_OBJECT)", "title: String!"]
+        );
+        press(&mut app, KeyCode::Esc);
+        let design = app.design.as_ref().unwrap();
+        assert_eq!(design.root.key(), "Mutation.postCreate");
+        assert_eq!(design.cursor, 2);
+    }
+
+    #[test]
+    fn type_views_chain_and_esc_walks_back_one_at_a_time() {
+        let mut app = design_app();
+        open_me(&mut app);
+        press(&mut app, KeyCode::Right); // the root is expanded: open User
+        assert_eq!(row_labels(&app)[0], "User (OBJECT)");
+
+        press(&mut app, KeyCode::Right); // already looking at User: nothing happens
+        assert_eq!(row_labels(&app)[0], "User (OBJECT)");
+
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Down); // role: Role
+        }
+        press(&mut app, KeyCode::Right);
+        assert_eq!(row_labels(&app)[0], "Role (ENUM)");
+
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(row_labels(&app)[0], "User (OBJECT)");
+        assert_eq!(app.design.as_ref().unwrap().cursor, 3);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(row_labels(&app)[0], "me: User");
+        press(&mut app, KeyCode::Esc);
+        assert!(app.design.is_none());
+    }
+
+    #[test]
+    fn a_refresh_forgets_the_way_back() {
+        let mut app = design_app();
+        open_me(&mut app);
+        press(&mut app, KeyCode::Right); // open User
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Esc); // back at the search
+        press(&mut app, KeyCode::Enter); // open Query.me again
+        press(&mut app, KeyCode::Right); // open User
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.design.is_none());
+
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Right); // open User, then the schema is refreshed
+        app.apply_refresh_ok(app.schema.clone(), 2_000);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(row_labels(&app)[0], "me: User");
+        press(&mut app, KeyCode::Esc);
+        assert!(app.design.is_none());
     }
 
     #[test]
