@@ -111,8 +111,8 @@ pub const BROWSE_KEYS: &[(&str, &str)] = &[
     ("Ctrl-Q", "Quit"),
 ];
 
-/// Hotkeys in Design mode.
-pub const DESIGN_KEYS: &[(&str, &str)] = &[
+/// Hotkeys of the Details tree.
+pub const DETAILS_KEYS: &[(&str, &str)] = &[
     ("↑ / ↓", "Move through the tree"),
     ("PgUp / PgDn", "Move ten rows"),
     ("Ctrl-Home / Ctrl-End", "Go to the first or last row"),
@@ -136,7 +136,6 @@ pub const DESIGN_KEYS: &[(&str, &str)] = &[
         "Alt-A",
         "Select every field, variables included (again to clear)",
     ),
-    ("Tab / Shift-Tab", "Move to the next or previous pane"),
     (
         "/",
         "Find in the tree: type to jump to the first match, Enter or Esc to stop",
@@ -145,7 +144,10 @@ pub const DESIGN_KEYS: &[(&str, &str)] = &[
         "Ctrl-G",
         "Jump to the next match; at the end it says so, and the next press starts over",
     ),
-    ("Enter", "Edit the highlighted variable (Variables pane)"),
+];
+
+/// Hotkeys that act on the query being composed, from any pane.
+pub const QUERY_KEYS: &[(&str, &str)] = &[
     ("Ctrl-C", "Copy the query as a GraphQL document"),
     (
         "Ctrl-J",
@@ -153,6 +155,22 @@ pub const DESIGN_KEYS: &[(&str, &str)] = &[
     ),
     ("Paste", "Import a query, replacing the current one"),
     ("r", "Run the query"),
+];
+
+/// Hotkeys of the Variables pane.
+pub const VARIABLES_KEYS: &[(&str, &str)] = &[
+    ("↑ / ↓", "Move through the variables"),
+    ("Enter", "Edit the highlighted variable"),
+    (
+        "Enter / Esc",
+        "While editing: save the value, or cancel the edit",
+    ),
+    ("↑ / ↓", "While editing a list of choices: pick one"),
+];
+
+/// Hotkeys that work in every pane while composing.
+pub const DESIGN_KEYS: &[(&str, &str)] = &[
+    ("Tab / Shift-Tab", "Move to the next or previous pane"),
     (
         "Esc",
         "Back to where a type was opened from, or to the results",
@@ -164,23 +182,25 @@ pub const DESIGN_KEYS: &[(&str, &str)] = &[
     ("h / ? / F1", "Show or hide this help"),
 ];
 
-/// Hotkeys in Run mode.
-pub const RUN_KEYS: &[(&str, &str)] = &[
-    (
-        "↑ / ↓",
-        "Scroll the response (move through the variables when they have focus)",
-    ),
+/// Hotkeys of the Response pane.
+pub const RESPONSE_KEYS: &[(&str, &str)] = &[
+    ("↑ / ↓", "Scroll the response"),
     ("PgUp / PgDn", "Scroll the response ten lines"),
-    ("Tab / Shift-Tab", "Switch between Response and Variables"),
-    ("Enter", "Edit the highlighted variable (Variables pane)"),
-    (
-        "Ctrl-C",
-        "Copy the response (Response pane) or the query as GraphQL (Variables pane)",
-    ),
+    ("Ctrl-C", "Copy the response"),
+];
+
+/// Hotkeys that act on the query from the Variables pane in Run mode.
+pub const RUN_QUERY_KEYS: &[(&str, &str)] = &[
+    ("Ctrl-C", "Copy the query as a GraphQL document"),
     (
         "Ctrl-J",
-        "Copy the query and variables as a JSON request body (Variables pane)",
+        "Copy the query and variables as a JSON request body",
     ),
+];
+
+/// Hotkeys that work in every pane in Run mode.
+pub const RUN_KEYS: &[(&str, &str)] = &[
+    ("Tab / Shift-Tab", "Switch between Response and Variables"),
     ("r", "Run the query again"),
     ("Esc", "Back to Design"),
     ("q / Ctrl-Q", "Quit"),
@@ -189,6 +209,9 @@ pub const RUN_KEYS: &[(&str, &str)] = &[
     ("Ctrl-P", "Open the saved server profiles"),
     ("h / ? / F1", "Show or hide this help"),
 ];
+
+/// A titled group of hotkeys in the help modal.
+pub type HelpSection = (&'static str, &'static [(&'static str, &'static str)]);
 
 /// The pane that receives the keys in Design mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1500,13 +1523,76 @@ impl App {
         }
     }
 
-    pub fn help_keys(&self) -> &'static [(&'static str, &'static str)] {
-        if self.in_run_mode() {
-            RUN_KEYS
-        } else if self.design.is_some() {
-            DESIGN_KEYS
-        } else {
-            BROWSE_KEYS
+    /// The help for where the keys go now: the focused pane first, then what else
+    /// works from there.
+    pub fn help_sections(&self) -> Vec<HelpSection> {
+        const EVERYWHERE: &str = "Everywhere";
+        let Some(design) = self.design.as_ref() else {
+            return vec![("Search", BROWSE_KEYS)];
+        };
+        if design.run.is_some() {
+            return match design.focus {
+                Focus::Variables => vec![
+                    ("Variables", VARIABLES_KEYS),
+                    ("Query", RUN_QUERY_KEYS),
+                    (EVERYWHERE, RUN_KEYS),
+                ],
+                _ => vec![("Response", RESPONSE_KEYS), (EVERYWHERE, RUN_KEYS)],
+            };
+        }
+        if design.read_only() {
+            return vec![("Details", DETAILS_KEYS), (EVERYWHERE, DESIGN_KEYS)];
+        }
+        let mut sections = match design.focus {
+            Focus::Variables => vec![("Variables", VARIABLES_KEYS)],
+            Focus::Query => Vec::new(),
+            Focus::Details | Focus::Response => vec![("Details", DETAILS_KEYS)],
+        };
+        sections.push(("Query", QUERY_KEYS));
+        sections.push((EVERYWHERE, DESIGN_KEYS));
+        sections
+    }
+
+    /// Every hotkey the help modal lists now.
+    #[cfg(test)]
+    pub fn help_keys(&self) -> Vec<(&'static str, &'static str)> {
+        self.help_sections()
+            .into_iter()
+            .flat_map(|(_, keys)| keys.iter().copied())
+            .collect()
+    }
+
+    /// The key hints for the corner of `pane`, longest first so the widest one that fits
+    /// can be shown. Empty unless `pane` has the focus: hints follow the keys.
+    pub fn pane_hints(&self, pane: Focus) -> &'static [&'static str] {
+        let Some(design) = self.design.as_ref().filter(|design| design.focus == pane) else {
+            return &[];
+        };
+        match pane {
+            Focus::Details if design.read_only() || design.run.is_some() => &[],
+            Focus::Details => &[
+                "Select all: Ctrl-A · with variables: Alt-A",
+                "Select all: Ctrl-A",
+            ],
+            Focus::Query => &[
+                "Ctrl-C copy · Ctrl-J copy as JSON · r run",
+                "Ctrl-C copy · r run",
+                "r run",
+            ],
+            Focus::Variables => match &design.edit {
+                Some(Edit::Text(_)) => &["Enter save · Esc cancel"],
+                Some(Edit::Choice { .. }) => &[
+                    "↑↓ choose · Enter save · Esc cancel",
+                    "Enter save · Esc cancel",
+                ],
+                None if self.variable_rows().is_empty() => &[],
+                None => &["↑↓ move · Enter edit", "Enter edit"],
+            },
+            Focus::Response => &[
+                "↑↓ scroll · Ctrl-C copy · r run again",
+                "↑↓ scroll · Ctrl-C copy",
+                "↑↓ scroll",
+            ],
         }
     }
 
@@ -1772,9 +1858,133 @@ mod tests {
 
     #[test]
     fn every_help_table_lists_ctrl_p() {
-        for keys in [BROWSE_KEYS, DESIGN_KEYS, RUN_KEYS] {
+        for keys in [BROWSE_KEYS.to_vec(), design_keys(), run_keys()] {
             assert!(keys.iter().any(|(key, _)| *key == "Ctrl-P"));
         }
+    }
+
+    type Keys = Vec<(&'static str, &'static str)>;
+
+    /// Every hotkey of Design mode, whatever the pane.
+    fn design_keys() -> Keys {
+        [DETAILS_KEYS, QUERY_KEYS, VARIABLES_KEYS, DESIGN_KEYS].concat()
+    }
+
+    /// Every hotkey of Run mode, whatever the pane.
+    fn run_keys() -> Keys {
+        [RESPONSE_KEYS, VARIABLES_KEYS, RUN_QUERY_KEYS, RUN_KEYS].concat()
+    }
+
+    fn section_titles(app: &App) -> Vec<&'static str> {
+        app.help_sections()
+            .into_iter()
+            .map(|(title, _)| title)
+            .collect()
+    }
+
+    #[test]
+    fn help_puts_the_focused_pane_first() {
+        let mut app = design_app();
+        assert_eq!(section_titles(&app), ["Search"]);
+
+        node_variables(&mut app);
+        assert_eq!(section_titles(&app), ["Variables", "Query", "Everywhere"]);
+        press(&mut app, KeyCode::BackTab);
+        assert_eq!(section_titles(&app), ["Query", "Everywhere"]);
+        press(&mut app, KeyCode::BackTab);
+        assert_eq!(section_titles(&app), ["Details", "Query", "Everywhere"]);
+        assert!(!app.help_keys().iter().any(|(keys, _)| *keys == "Enter"));
+    }
+
+    #[test]
+    fn help_on_a_type_tree_has_no_query_keys() {
+        let mut app = design_app();
+        type_text(&mut app, "postinput");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(section_titles(&app), ["Details", "Everywhere"]);
+    }
+
+    #[test]
+    fn help_in_run_mode_follows_the_focus_between_response_and_variables() {
+        let mut app = design_app();
+        me_with_id(&mut app);
+        run_request(press(&mut app, KeyCode::Char('r')));
+        assert_eq!(section_titles(&app), ["Response", "Everywhere"]);
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(section_titles(&app), ["Variables", "Query", "Everywhere"]);
+        assert!(app.help_keys().contains(&("r", "Run the query again")));
+    }
+
+    #[test]
+    fn only_the_focused_pane_has_hints() {
+        use super::Focus;
+        let mut app = design_app();
+        assert!(app.pane_hints(Focus::Details).is_empty());
+
+        node_variables(&mut app);
+        assert_eq!(app.pane_hints(Focus::Variables)[0], "↑↓ move · Enter edit");
+        assert!(app.pane_hints(Focus::Details).is_empty());
+        assert!(app.pane_hints(Focus::Query).is_empty());
+
+        press(&mut app, KeyCode::BackTab);
+        assert!(app.pane_hints(Focus::Query)[0].contains("Ctrl-C copy"));
+        assert!(app.pane_hints(Focus::Variables).is_empty());
+
+        press(&mut app, KeyCode::BackTab);
+        assert!(app.pane_hints(Focus::Details)[0].starts_with("Select all"));
+    }
+
+    #[test]
+    fn the_variables_hint_follows_the_editor() {
+        use super::Focus;
+        let mut app = design_app();
+        node_variables(&mut app);
+        press(&mut app, KeyCode::Enter); // a text editor
+        assert_eq!(
+            app.pane_hints(Focus::Variables),
+            ["Enter save · Esc cancel"]
+        );
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.pane_hints(Focus::Variables)[0], "↑↓ move · Enter edit");
+
+        let mut app = design_app();
+        users_variables(&mut app); // cursor on role
+        press(&mut app, KeyCode::Enter); // a list of choices
+        assert!(matches!(
+            app.design.as_ref().unwrap().edit,
+            Some(Edit::Choice { .. })
+        ));
+        assert_eq!(
+            app.pane_hints(Focus::Variables)[0],
+            "↑↓ choose · Enter save · Esc cancel"
+        );
+    }
+
+    #[test]
+    fn panes_with_nothing_to_do_have_no_hint() {
+        use super::Focus;
+        let mut app = design_app();
+        open_me(&mut app);
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Tab);
+        assert!(app.variable_rows().is_empty());
+        assert!(app.pane_hints(Focus::Variables).is_empty());
+
+        let mut app = design_app();
+        type_text(&mut app, "postinput");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.pane_hints(Focus::Details).is_empty());
+    }
+
+    #[test]
+    fn the_response_pane_hints_at_its_keys() {
+        use super::Focus;
+        let mut app = design_app();
+        me_with_id(&mut app);
+        run_request(press(&mut app, KeyCode::Char('r')));
+        assert!(app.pane_hints(Focus::Response)[0].contains("↑↓ scroll"));
+        press(&mut app, KeyCode::Tab);
+        assert!(app.pane_hints(Focus::Response).is_empty());
     }
 
     fn type_text(app: &mut App, text: &str) {
@@ -2148,7 +2358,7 @@ mod tests {
 
     #[test]
     fn every_help_table_lists_ctrl_k() {
-        for keys in [BROWSE_KEYS, DESIGN_KEYS, RUN_KEYS] {
+        for keys in [BROWSE_KEYS.to_vec(), design_keys(), run_keys()] {
             assert!(keys.iter().any(|(key, _)| *key == "Ctrl-K"));
         }
     }
@@ -3368,7 +3578,7 @@ mod tests {
     #[test]
     fn help_in_design_mentions_editing() {
         let mut app = design_app();
-        open_me(&mut app);
+        node_variables(&mut app);
         assert!(app.help_keys().iter().any(|(keys, _)| *keys == "Enter"));
     }
 
@@ -3707,7 +3917,7 @@ mod tests {
 
     #[test]
     fn the_design_and_run_help_list_both_copy_keys() {
-        for keys in [DESIGN_KEYS, RUN_KEYS] {
+        for keys in [design_keys(), run_keys()] {
             for wanted in ["Ctrl-C", "Ctrl-J"] {
                 assert!(keys.iter().any(|(key, _)| *key == wanted));
             }
@@ -3856,7 +4066,7 @@ mod tests {
 
     #[test]
     fn the_browse_and_design_help_mention_pasting() {
-        for keys in [BROWSE_KEYS, DESIGN_KEYS] {
+        for keys in [BROWSE_KEYS.to_vec(), design_keys()] {
             assert!(keys.iter().any(|(key, _)| *key == "Paste"));
         }
     }
@@ -4030,7 +4240,7 @@ mod tests {
     #[test]
     fn the_design_help_lists_both_select_all_keys() {
         for wanted in ["Ctrl-A", "Alt-A"] {
-            assert!(DESIGN_KEYS.iter().any(|(key, _)| *key == wanted));
+            assert!(design_keys().iter().any(|(key, _)| *key == wanted));
         }
     }
 

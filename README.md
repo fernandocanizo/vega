@@ -123,7 +123,7 @@ vega --query Query.userRead --select id,name --var id=42 --run   # run it and pr
 vega --refresh                    # refetch the schema instead of using the cache
 ```
 
-The first run fetches the schema; later runs use the cache. The cache age is shown in the status bar of the interactive browser (red after 24 hours) and as a warning on stderr for the command line flags. Press `?` or `F1` inside the browser to see all the keys.
+The first run fetches the schema; later runs use the cache. The cache age is shown in the status bar of the interactive browser (red after 24 hours) and as a warning on stderr for the command line flags. Press `?` or `F1` inside the browser to see the keys of the pane you are in, followed by the ones that work everywhere. The focused pane also shows its main keys in the top right corner of its border, and they change while you edit a variable.
 
 ### Copy and paste
 

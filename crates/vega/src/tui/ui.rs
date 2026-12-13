@@ -90,22 +90,30 @@ pub fn draw(frame: &mut Frame, app: &App, now: u64) {
 }
 
 fn draw_help(frame: &mut Frame, area: Rect, app: &App) {
-    let keys = app.help_keys();
-    let key_width = keys
+    let sections = app.help_sections();
+    let key_width = sections
         .iter()
+        .flat_map(|(_, keys)| keys.iter())
         .map(|(keys, _)| keys.chars().count())
         .max()
         .unwrap_or(0);
-    let mut lines = vec![Line::raw("")];
-    lines.extend(keys.iter().map(|(keys, description)| {
-        Line::from(vec![
-            Span::styled(
-                format!("{keys:<key_width$}"),
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(format!("  {description}")),
-        ])
-    }));
+    let mut lines = Vec::new();
+    for (title, keys) in sections {
+        lines.push(Line::raw(""));
+        lines.push(Line::styled(
+            title,
+            Style::default().add_modifier(Modifier::UNDERLINED),
+        ));
+        lines.extend(keys.iter().map(|(keys, description)| {
+            Line::from(vec![
+                Span::styled(
+                    format!("{keys:<key_width$}"),
+                    Style::default().add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(format!("  {description}")),
+            ])
+        }));
+    }
     lines.push(Line::styled(
         "Esc to close",
         Style::default().fg(Color::DarkGray),
@@ -486,35 +494,34 @@ fn has_focus(app: &App, focus: Focus) -> bool {
             .is_some_and(|design| design.focus == focus)
 }
 
-/// The hint for the select-all keys in the corner of the Details pane while composing the
-/// query of an operation, as much of it as fits next to the title.
-fn select_all_hint(app: &App, width: u16) -> Option<&'static str> {
-    let composing = app
-        .design
-        .as_ref()
-        .is_some_and(|design| !design.read_only() && design.run.is_none());
-    if !composing {
-        return None;
+/// A bordered pane with the key hints of the focused pane in its top right corner, as
+/// much of them as fits next to the title.
+fn hinted_pane<'a>(app: &App, focus: Focus, title: &'a str, width: u16) -> Block<'a> {
+    let focused = has_focus(app, focus);
+    let block = pane(title, focused);
+    if !focused {
+        return block;
     }
     // Two corners, the title and a space to tell them apart.
-    let room = usize::from(width).saturating_sub(2 + "Details".len() + 1);
-    [
-        "Select all: Ctrl-A · with variables: Alt-A",
-        "Select all: Ctrl-A",
-    ]
-    .into_iter()
-    .find(|hint| hint.chars().count() <= room)
+    let room = usize::from(width).saturating_sub(2 + title.chars().count() + 1);
+    let hint = app
+        .pane_hints(focus)
+        .iter()
+        .find(|hint| hint.chars().count() <= room);
+    match hint {
+        Some(hint) => {
+            let hint = Span::styled(*hint, Style::default().add_modifier(Modifier::DIM));
+            block.title_top(Line::from(hint).right_aligned())
+        }
+        None => block,
+    }
 }
 
 /// The Details tree over the Description pane.
 fn draw_details(frame: &mut Frame, area: Rect, app: &App, rows: &[Row], cursor: Option<usize>) {
     let parts = split_column(area);
 
-    let mut block = pane("Details", has_focus(app, Focus::Details));
-    if let Some(hint) = select_all_hint(app, parts[0].width) {
-        let hint = Span::styled(hint, Style::default().add_modifier(Modifier::DIM));
-        block = block.title_top(Line::from(hint).right_aligned());
-    }
+    let block = hinted_pane(app, Focus::Details, "Details", parts[0].width);
     if rows.is_empty() {
         frame.render_widget(Paragraph::new("No matches").block(block), parts[0]);
     } else {
@@ -569,7 +576,7 @@ fn draw_response(frame: &mut Frame, area: Rect, app: &App) {
             (title, style, lines)
         }
     };
-    let mut block = pane(&title, focused);
+    let mut block = hinted_pane(app, Focus::Response, &title, area.width);
     if title_style != Style::default() && !focused {
         block = block.title_style(title_style);
     }
@@ -585,11 +592,11 @@ fn draw_query(frame: &mut Frame, area: Rect, app: &App) {
         Some(Ok(generated)) => generated.text.clone(),
         Some(Err(_)) | None => "Select fields with Space to build the query".to_string(),
     };
-    let block = pane("Query", has_focus(app, Focus::Query));
+    let block = hinted_pane(app, Focus::Query, "Query", parts[0].width);
     frame.render_widget(Paragraph::new(text).block(block), parts[0]);
 
     let rows = app.variable_rows();
-    let block = pane("Variables", has_focus(app, Focus::Variables));
+    let block = hinted_pane(app, Focus::Variables, "Variables", parts[1].width);
     if rows.is_empty() {
         frame.render_widget(Paragraph::new("No variables").block(block), parts[1]);
         return;
@@ -1528,6 +1535,58 @@ mod tests {
             row.find("Details") < row.find("Select all: Ctrl-A"),
             "{row}"
         );
+    }
+
+    #[test]
+    fn the_hint_moves_to_the_focused_pane_and_follows_the_variable_editor() {
+        use ratatui::crossterm::event::KeyCode;
+        let mut app = design_app_on("node");
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Char(' ')); // id
+        let text = screen(&render_sized(&app, 160, 30));
+        assert!(text.contains("Select all: Ctrl-A"), "{text}");
+        assert!(!text.contains("Enter edit"), "{text}");
+
+        press_key(&mut app, KeyCode::Tab);
+        let text = screen(&render_sized(&app, 160, 30));
+        assert!(text.contains("Ctrl-C copy · Ctrl-J copy as JSON · r run"));
+        assert!(!text.contains("Select all"), "{text}");
+
+        press_key(&mut app, KeyCode::Tab);
+        let rows = rows_of(&render_sized(&app, 160, 30));
+        let row = rows.iter().find(|row| row.contains("Variables")).unwrap();
+        assert!(row.contains("↑↓ move · Enter edit"), "{row}");
+
+        press_key(&mut app, KeyCode::Enter);
+        let rows = rows_of(&render_sized(&app, 160, 30));
+        let row = rows.iter().find(|row| row.contains("Variables")).unwrap();
+        assert!(row.contains("Enter save · Esc cancel"), "{row}");
+        assert!(!row.contains("Enter edit"), "{row}");
+    }
+
+    #[test]
+    fn a_hint_that_does_not_fit_gives_way_to_the_title() {
+        use ratatui::crossterm::event::KeyCode;
+        let mut app = design_app_on("node");
+        press_key(&mut app, KeyCode::Tab);
+        let text = screen(&render_sized(&app, 30, 20));
+        assert!(text.contains("Query"), "{text}");
+        assert!(!text.contains("Ctrl-C copy"), "{text}");
+    }
+
+    #[test]
+    fn the_help_modal_names_the_focused_pane_first() {
+        use ratatui::crossterm::event::KeyCode;
+        let mut app = design_app_on("node");
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Tab);
+        app.help_open = true;
+        let text = screen(&render_sized(&app, 120, 40));
+        let variables = text.find("Move through the variables").unwrap();
+        let everywhere = text.find("Everywhere").unwrap();
+        assert!(variables < everywhere, "{text}");
+        assert!(!text.contains("Move through the tree"), "{text}");
     }
 
     #[test]
