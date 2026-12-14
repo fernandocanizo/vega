@@ -668,16 +668,19 @@ fn variable_help_lines(app: &App, width: usize) -> Vec<Line<'static>> {
 }
 
 /// `$name: Type = value`, with a dim note for an empty optional and a red reason for a
-/// value that cannot be sent. A value being typed wraps inside `area` instead of running
-/// off its edge.
+/// value that cannot be sent. The row wraps inside `area` instead of running off its edge.
 fn variable_item(row: &VariableRow, edit: Option<&Edit>, area: Rect) -> ListItem<'static> {
     let mut spans = vec![Span::raw(format!("${}: {}", row.def.name, row.def.ty))];
     let dim = Style::default().fg(Color::DarkGray);
     let red = Style::default().fg(Color::Red);
     match edit {
         Some(Edit::Text(buffer)) => {
-            let text = format!("${}: {} = {buffer}▏", row.def.name, row.def.ty);
-            return ListItem::new(wrapped_tail(&text, area));
+            spans.push(Span::raw(format!(" = {buffer}▏")));
+            // Typing happens at the end, so that is the part kept when the lines do not
+            // all fit.
+            let lines = wrap(&spans, area.width);
+            let hidden = lines.len().saturating_sub(usize::from(area.height).max(1));
+            return ListItem::new(lines.into_iter().skip(hidden).collect::<Vec<_>>());
         }
         Some(Edit::Choice { options, index }) => {
             let shown = options
@@ -706,19 +709,28 @@ fn variable_item(row: &VariableRow, edit: Option<&Edit>, area: Rect) -> ListItem
             }
         },
     }
-    ListItem::new(Line::from(spans))
+    ListItem::new(wrap(&spans, area.width))
 }
 
-/// `text` broken into lines as wide as `area`. When they do not all fit in its height
-/// the last ones are kept: typing happens at the end of the text.
-fn wrapped_tail(text: &str, area: Rect) -> Vec<Line<'static>> {
-    let chars: Vec<char> = text.chars().collect();
-    let lines: Vec<Line> = chars
-        .chunks(usize::from(area.width).max(1))
-        .map(|chunk| Line::raw(chunk.iter().collect::<String>()))
+/// `spans` broken into lines of `width` characters, each character keeping its style.
+fn wrap(spans: &[Span<'static>], width: u16) -> Vec<Line<'static>> {
+    let chars: Vec<(char, Style)> = spans
+        .iter()
+        .flat_map(|span| span.content.chars().map(|c| (c, span.style)))
         .collect();
-    let hidden = lines.len().saturating_sub(usize::from(area.height).max(1));
-    lines.into_iter().skip(hidden).collect()
+    chars
+        .chunks(usize::from(width).max(1))
+        .map(|chunk| {
+            let mut line: Vec<Span> = Vec::new();
+            for (c, style) in chunk {
+                match line.last_mut() {
+                    Some(last) if last.style == *style => last.content.to_mut().push(*c),
+                    _ => line.push(Span::styled(c.to_string(), *style)),
+                }
+            }
+            Line::from(line)
+        })
+        .collect()
 }
 
 fn tree_item(app: &App, row: &Row) -> ListItem<'static> {
@@ -1442,10 +1454,11 @@ mod tests {
         assert!(text.contains("$id: ID! = Z"), "{text}");
         assert!(text.contains('▏'), "{text}");
 
-        // Saved, the row is one line again.
+        // Saved, the row stays wrapped.
         press_key(&mut app, KeyCode::Enter);
         let text = screen(&render_sized(&app, 80, 30));
-        assert!(count(&text, 'Z') < 80, "{text}");
+        assert_eq!(count(&text, 'Z'), 150, "{text}");
+        assert!(!text.contains('▏'), "{text}");
     }
 
     #[test]
