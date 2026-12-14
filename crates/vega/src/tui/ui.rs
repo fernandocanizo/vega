@@ -605,11 +605,6 @@ fn draw_query(frame: &mut Frame, area: Rect, app: &App) {
         Some(design) => (design.var_cursor.min(rows.len() - 1), design.edit.as_ref()),
         None => (0, None),
     };
-    let items: Vec<ListItem> = rows
-        .iter()
-        .enumerate()
-        .map(|(index, row)| variable_item(row, if index == cursor { edit } else { None }))
-        .collect();
     let inner = block.inner(parts[1]);
     frame.render_widget(block, parts[1]);
     let focused = has_focus(app, Focus::Variables);
@@ -625,6 +620,14 @@ fn draw_query(frame: &mut Frame, area: Rect, app: &App) {
     let areas =
         Layout::vertical([Constraint::Min(1), Constraint::Length(help_height)]).split(inner);
 
+    let items: Vec<ListItem> = rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let edit = if index == cursor { edit } else { None };
+            variable_item(row, edit, areas[0])
+        })
+        .collect();
     let list = List::new(items).highlight_style(focus_style());
     let mut state = ListState::default();
     if focused {
@@ -665,13 +668,17 @@ fn variable_help_lines(app: &App, width: usize) -> Vec<Line<'static>> {
 }
 
 /// `$name: Type = value`, with a dim note for an empty optional and a red reason for a
-/// value that cannot be sent.
-fn variable_item(row: &VariableRow, edit: Option<&Edit>) -> ListItem<'static> {
+/// value that cannot be sent. A value being typed wraps inside `area` instead of running
+/// off its edge.
+fn variable_item(row: &VariableRow, edit: Option<&Edit>, area: Rect) -> ListItem<'static> {
     let mut spans = vec![Span::raw(format!("${}: {}", row.def.name, row.def.ty))];
     let dim = Style::default().fg(Color::DarkGray);
     let red = Style::default().fg(Color::Red);
     match edit {
-        Some(Edit::Text(buffer)) => spans.push(Span::raw(format!(" = {buffer}▏"))),
+        Some(Edit::Text(buffer)) => {
+            let text = format!("${}: {} = {buffer}▏", row.def.name, row.def.ty);
+            return ListItem::new(wrapped_tail(&text, area));
+        }
         Some(Edit::Choice { options, index }) => {
             let shown = options
                 .get(*index)
@@ -700,6 +707,18 @@ fn variable_item(row: &VariableRow, edit: Option<&Edit>) -> ListItem<'static> {
         },
     }
     ListItem::new(Line::from(spans))
+}
+
+/// `text` broken into lines as wide as `area`. When they do not all fit in its height
+/// the last ones are kept: typing happens at the end of the text.
+fn wrapped_tail(text: &str, area: Rect) -> Vec<Line<'static>> {
+    let chars: Vec<char> = text.chars().collect();
+    let lines: Vec<Line> = chars
+        .chunks(usize::from(area.width).max(1))
+        .map(|chunk| Line::raw(chunk.iter().collect::<String>()))
+        .collect();
+    let hidden = lines.len().saturating_sub(usize::from(area.height).max(1));
+    lines.into_iter().skip(hidden).collect()
 }
 
 fn tree_item(app: &App, row: &Row) -> ListItem<'static> {
@@ -1399,6 +1418,52 @@ mod tests {
         let text = screen(&render(&app, 1_000));
         assert!(text.contains("$id: ID! = 42"));
         assert!(!text.contains("required"));
+    }
+
+    fn count(text: &str, wanted: char) -> usize {
+        text.chars().filter(|c| *c == wanted).count()
+    }
+
+    #[test]
+    fn a_long_value_wraps_while_it_is_being_edited() {
+        use ratatui::crossterm::event::KeyCode;
+        let mut app = design_app_on("node");
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Char(' ')); // id
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Enter);
+        for _ in 0..150 {
+            press_key(&mut app, KeyCode::Char('Z'));
+        }
+        let text = screen(&render_sized(&app, 80, 30));
+        assert_eq!(count(&text, 'Z'), 150, "{text}");
+        assert!(text.contains("$id: ID! = Z"), "{text}");
+        assert!(text.contains('▏'), "{text}");
+
+        // Saved, the row is one line again.
+        press_key(&mut app, KeyCode::Enter);
+        let text = screen(&render_sized(&app, 80, 30));
+        assert!(count(&text, 'Z') < 80, "{text}");
+    }
+
+    #[test]
+    fn a_value_taller_than_the_pane_keeps_its_end_visible() {
+        use ratatui::crossterm::event::KeyCode;
+        let mut app = design_app_on("node");
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Char(' ')); // id
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Enter);
+        for _ in 0..3_000 {
+            press_key(&mut app, KeyCode::Char('Z'));
+        }
+        let text = screen(&render_sized(&app, 80, 30));
+        assert!(text.contains('▏'), "{text}");
+        assert!(!text.contains("$id: ID! = Z"), "{text}");
     }
 
     #[test]
