@@ -674,13 +674,19 @@ fn variable_item(row: &VariableRow, edit: Option<&Edit>, area: Rect) -> ListItem
     let dim = Style::default().fg(Color::DarkGray);
     let red = Style::default().fg(Color::Red);
     match edit {
-        Some(Edit::Text(buffer)) => {
-            spans.push(Span::raw(format!(" = {buffer}▏")));
-            // Typing happens at the end, so that is the part kept when the lines do not
-            // all fit.
-            let lines = wrap(&spans, area.width);
-            let hidden = lines.len().saturating_sub(usize::from(area.height).max(1));
-            return ListItem::new(lines.into_iter().skip(hidden).collect::<Vec<_>>());
+        Some(Edit::Text(line)) => {
+            let before = format!(" = {}", line.before_cursor());
+            let cursor = spans[0].content.chars().count() + before.chars().count();
+            spans.push(Span::raw(format!("{before}▏{}", line.after_cursor())));
+            // When the lines do not all fit, the ones kept end at the cursor's.
+            let height = usize::from(area.height).max(1);
+            let cursor_line = cursor / usize::from(area.width).max(1);
+            let lines: Vec<Line> = wrap(&spans, area.width)
+                .into_iter()
+                .skip((cursor_line + 1).saturating_sub(height))
+                .take(height)
+                .collect();
+            return ListItem::new(lines);
         }
         Some(Edit::Choice { options, index }) => {
             let shown = options
@@ -1477,6 +1483,40 @@ mod tests {
         let text = screen(&render_sized(&app, 80, 30));
         assert!(text.contains('▏'), "{text}");
         assert!(!text.contains("$id: ID! = Z"), "{text}");
+    }
+
+    #[test]
+    fn the_cursor_shows_where_the_next_character_goes() {
+        use ratatui::crossterm::event::KeyCode;
+        let mut app = design_app_on("node");
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Char(' ')); // id
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Enter);
+        press_key(&mut app, KeyCode::Char('4'));
+        press_key(&mut app, KeyCode::Char('2'));
+        press_key(&mut app, KeyCode::Left);
+        assert!(screen(&render(&app, 1_000)).contains("$id: ID! = 4▏2"));
+    }
+
+    #[test]
+    fn the_cursor_stays_visible_inside_a_value_taller_than_the_pane() {
+        use ratatui::crossterm::event::KeyCode;
+        let mut app = design_app_on("node");
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Char(' ')); // id
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Enter);
+        for _ in 0..3_000 {
+            press_key(&mut app, KeyCode::Char('Z'));
+        }
+        press_key(&mut app, KeyCode::Home);
+        let text = screen(&render_sized(&app, 80, 30));
+        assert!(text.contains("$id: ID! = ▏Z"), "{text}");
     }
 
     #[test]

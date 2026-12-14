@@ -4,6 +4,7 @@
 pub mod app;
 pub mod clipboard;
 pub mod connection;
+pub mod line;
 pub mod profiles;
 pub mod ui;
 

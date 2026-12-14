@@ -16,6 +16,7 @@ use vega_core::selection::{self, NodeKind, Path, Row, Seg, Selection, TreeRoot};
 use vega_core::variables::{self, Editor, State, Values};
 
 use crate::tui::connection::{Modal, Outcome};
+use crate::tui::line::LineEdit;
 use crate::tui::profiles::{Entry, Outcome as PickerOutcome, Picker};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,6 +167,20 @@ pub const VARIABLES_KEYS: &[(&str, &str)] = &[
         "While editing: save the value, or cancel the edit",
     ),
     ("↑ / ↓", "While editing a list of choices: pick one"),
+    ("F1", "While typing a value: the keys that edit it"),
+];
+
+/// Hotkeys of the editor a value is typed in.
+pub const EDIT_KEYS: &[(&str, &str)] = &[
+    ("← / →", "Move one character"),
+    ("Alt-B / Alt-F", "Move one word back or forward"),
+    ("Home / End", "Go to the start or the end of the value"),
+    ("Backspace", "Delete the character before the cursor"),
+    ("Ctrl-W", "Delete back to the previous space"),
+    ("Alt-D", "Delete to the end of the word"),
+    ("Ctrl-U", "Delete the whole value"),
+    ("Enter / Esc", "Save the value, or cancel the edit"),
+    ("F1", "Show or hide this help"),
 ];
 
 /// Hotkeys that work in every pane while composing.
@@ -248,7 +263,7 @@ fn first_match(rows: &[Row], needle: &str, from: usize) -> Option<usize> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edit {
     /// Typing a value (numbers, IDs, strings, JSON).
-    Text(String),
+    Text(LineEdit),
     /// Picking one of a list of values (enums); an empty option means "unset".
     Choice { options: Vec<String>, index: usize },
 }
@@ -472,10 +487,7 @@ impl App {
         {
             return;
         }
-        let in_text_editor = self
-            .design
-            .as_ref()
-            .is_some_and(|design| matches!(design.edit, Some(Edit::Text(_))));
+        let in_text_editor = self.in_text_editor();
         let composing = self
             .design
             .as_ref()
@@ -492,7 +504,7 @@ impl App {
         } else if in_text_editor {
             self.notice = None;
             for c in chars {
-                self.handle_edit_key(KeyCode::Char(c));
+                self.handle_edit_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
             }
         }
     }
@@ -649,6 +661,11 @@ impl App {
         if key.modifiers.contains(KeyModifiers::ALT) && key.code == KeyCode::Char('a') {
             return self.toggle_select_all(true);
         }
+        // The two Ctrl keys of the text editor; every other one keeps its meaning.
+        if ctrl && matches!(key.code, KeyCode::Char('w' | 'u')) && self.typing_a_value() {
+            self.handle_edit_key(key);
+            return Action::None;
+        }
         if ctrl {
             return match key.code {
                 KeyCode::Char('q') => {
@@ -705,8 +722,12 @@ impl App {
                 Action::None
             };
         }
+        if self.in_text_editor() && key.code == KeyCode::F(1) {
+            self.help_open = true;
+            return Action::None;
+        }
         if self.is_editing() {
-            self.handle_edit_key(key.code);
+            self.handle_edit_key(key);
             return Action::None;
         }
         if self.is_finding() {
@@ -733,6 +754,21 @@ impl App {
         self.design
             .as_ref()
             .is_some_and(|design| design.edit.is_some())
+    }
+
+    /// A value is being typed, whether or not something is open over its editor.
+    fn in_text_editor(&self) -> bool {
+        self.design
+            .as_ref()
+            .is_some_and(|design| matches!(design.edit, Some(Edit::Text(_))))
+    }
+
+    /// The keys go to the editor a value is typed in.
+    fn typing_a_value(&self) -> bool {
+        self.in_text_editor()
+            && !self.help_open
+            && self.confirm.is_none()
+            && self.pending_import.is_none()
     }
 
     /// Enter on a variable: toggle a boolean, or open the editor its type needs.
@@ -765,12 +801,14 @@ impl App {
                     .unwrap_or(0);
                 design.edit = Some(Edit::Choice { options, index });
             }
-            Editor::Text | Editor::Json => design.edit = Some(Edit::Text(row.raw.clone())),
+            Editor::Text | Editor::Json => {
+                design.edit = Some(Edit::Text(LineEdit::new(&row.raw)));
+            }
         }
     }
 
     /// Keys while a variable is being edited: Enter commits, Esc cancels.
-    fn handle_edit_key(&mut self, code: KeyCode) {
+    fn handle_edit_key(&mut self, key: KeyEvent) {
         let rows = self.variable_rows();
         let Some(design) = self.design.as_mut() else {
             return;
@@ -781,19 +819,15 @@ impl App {
         let Some(row) = rows.get(design.var_cursor) else {
             return;
         };
-        let finished = match (&mut edit, code) {
+        let finished = match (&mut edit, key.code) {
             (_, KeyCode::Esc) => true,
-            (Edit::Text(buffer), KeyCode::Char(c)) => {
-                buffer.push(c);
-                false
-            }
-            (Edit::Text(buffer), KeyCode::Backspace) => {
-                buffer.pop();
-                false
-            }
-            (Edit::Text(buffer), KeyCode::Enter) => {
-                set_value(design, &row.def.path, buffer);
+            (Edit::Text(line), KeyCode::Enter) => {
+                set_value(design, &row.def.path, line.text());
                 true
+            }
+            (Edit::Text(line), _) => {
+                line.handle_key(key);
+                false
             }
             (Edit::Choice { options, index }, KeyCode::Down) => {
                 *index = (*index + 1).min(options.len().saturating_sub(1));
@@ -1407,7 +1441,7 @@ impl App {
         let rows = self.variable_rows();
         let row = rows.get(design.var_cursor.min(rows.len().saturating_sub(1)))?;
         let state = match &design.edit {
-            Some(Edit::Text(buffer)) => variables::state(&self.schema, &row.def, Some(buffer)),
+            Some(Edit::Text(line)) => variables::state(&self.schema, &row.def, Some(line.text())),
             Some(Edit::Choice { .. }) => State::Unset,
             None => row.state.clone(),
         };
@@ -1563,6 +1597,9 @@ impl App {
         let Some(design) = self.design.as_ref() else {
             return vec![("Search", BROWSE_KEYS)];
         };
+        if self.in_text_editor() {
+            return vec![("Editing a value", EDIT_KEYS)];
+        }
         if design.run.is_some() {
             return match design.focus {
                 Focus::Variables => vec![
@@ -1613,7 +1650,10 @@ impl App {
                 "r run",
             ],
             Focus::Variables => match &design.edit {
-                Some(Edit::Text(_)) => &["Enter save · Esc cancel"],
+                Some(Edit::Text(_)) => &[
+                    "Enter save · Esc cancel · F1 keys",
+                    "Enter save · Esc cancel",
+                ],
                 Some(Edit::Choice { .. }) => &[
                     "↑↓ choose · Enter save · Esc cancel",
                     "Enter save · Esc cancel",
@@ -1975,7 +2015,10 @@ mod tests {
         press(&mut app, KeyCode::Enter); // a text editor
         assert_eq!(
             app.pane_hints(Focus::Variables),
-            ["Enter save · Esc cancel"]
+            [
+                "Enter save · Esc cancel · F1 keys",
+                "Enter save · Esc cancel"
+            ]
         );
         press(&mut app, KeyCode::Esc);
         assert_eq!(app.pane_hints(Focus::Variables)[0], "↑↓ move · Enter edit");
@@ -3566,6 +3609,69 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         ctrl(&mut app, 'q');
         assert!(app.should_quit);
+    }
+
+    #[test]
+    fn the_text_editor_moves_and_deletes_like_a_shell_line() {
+        let mut app = design_app();
+        node_variables(&mut app);
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "one two three");
+        ctrl(&mut app, 'w');
+        alt(&mut app, 'b');
+        type_text(&mut app, "X");
+        press(&mut app, KeyCode::Home);
+        alt(&mut app, 'd');
+        press(&mut app, KeyCode::End);
+        press(&mut app, KeyCode::Left);
+        press(&mut app, KeyCode::Backspace);
+        alt(&mut app, 'f');
+        type_text(&mut app, "!");
+        assert!(app.is_editing());
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(raw_values(&app), [" Xtw !"]);
+
+        press(&mut app, KeyCode::Enter);
+        ctrl(&mut app, 'u');
+        type_text(&mut app, "9");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(raw_values(&app), ["9"]);
+    }
+
+    #[test]
+    fn ctrl_k_still_opens_the_connection_while_a_value_is_being_typed() {
+        let mut app = design_app();
+        node_variables(&mut app);
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "42");
+        ctrl(&mut app, 'k');
+        assert!(app.modal.is_some());
+    }
+
+    #[test]
+    fn f1_explains_the_editing_keys_and_keeps_the_edit() {
+        let mut app = design_app();
+        node_variables(&mut app);
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "4");
+        press(&mut app, KeyCode::F(1));
+        assert!(app.help_open);
+        let sections = app.help_sections();
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].0, "Editing a value");
+        for wanted in ["Ctrl-W", "Alt-D", "Ctrl-U", "Alt-B / Alt-F", "Home / End"] {
+            assert!(
+                app.help_keys().iter().any(|(key, _)| *key == wanted),
+                "{wanted}"
+            );
+        }
+
+        press(&mut app, KeyCode::F(1));
+        assert!(!app.help_open);
+        type_text(&mut app, "2");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(raw_values(&app), ["42"]);
+        assert_ne!(app.help_sections()[0].0, "Editing a value");
     }
 
     #[test]
