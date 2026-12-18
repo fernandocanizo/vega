@@ -52,6 +52,7 @@ Design spec: `docs/superpowers/specs/2026-10-21-vega-design.md`. Plans: `docs/su
 
 - Semantic versioning, kept in one place: `version` under `[workspace.package]` in the root `Cargo.toml`, plus the `vega-core` dependency version in `crates/vega/Cargo.toml`, and `Cargo.lock`.
 - Every new pull request bumps the minor version, in its own `chore: bump the version to X.Y.0` commit made when the work is ready for review.
+- Pushing a `vX.Y.Z` tag publishes a GitHub release with the Linux binaries (`.github/workflows/release.yml`). The tag must be the version in `Cargo.toml`. Only the maintainer tags and pushes.
 - The maintainer bumps the major version. The patch version is for bug fixes and tiny changes and is also managed by the maintainer; do not bump it.
 
 ## Rules that must not be broken

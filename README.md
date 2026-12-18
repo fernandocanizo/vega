@@ -40,6 +40,18 @@ Building, editing and running queries works; subscriptions can be built but not 
 - better colors, a switch to turn them off, and themes you can configure.
 - export results to a file, with a download-like folder picker.
 
+## Download
+
+Each [release](https://github.com/fernandocanizo/vega/releases) has a compiled binary for Linux, for `x86_64` and for `aarch64` (ARM 64-bit). Download the archive for your machine, unpack it and copy `vega` to a directory in your `PATH`:
+
+```sh
+tar -xzf vega-v1.0.0-x86_64-unknown-linux-gnu.tar.gz
+cp vega-v1.0.0-x86_64-unknown-linux-gnu/vega ~/.local/bin/
+vega --version
+```
+
+The release also has a `SHA256SUMS` file: `sha256sum -c SHA256SUMS --ignore-missing` checks what you downloaded. The binaries need glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later). On other systems, build Vega from source as described below.
+
 ## Requirements
 
 To build and install Vega you need:
