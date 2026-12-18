@@ -108,7 +108,7 @@ The terminal UI draws markers, separators and borders with symbols that not ever
 ```toml
 [tui]
 charset = "auto"        # auto | unicode | ascii
-borders = "plain"       # plain | rounded | double | thick | ascii
+borders = "rounded"     # plain | rounded | double | thick | ascii
 
 [tui.symbols]
 selected = "■"
@@ -116,7 +116,7 @@ unselected = "□"
 ```
 
 - `charset`: which built-in symbols to use. `auto` (the default) uses ASCII when the locale (`LC_ALL`, `LC_CTYPE` or `LANG`, the first one set) is not UTF-8 or `TERM` is `linux` or `dumb`, and Unicode otherwise. `unicode` and `ascii` force one.
-- `borders`: the style of the window borders, always a complete set. In ASCII mode the borders are `ascii` whatever this says.
+- `borders`: the style of the window borders, always a complete set. The default is `rounded`. In ASCII mode the borders are `ascii` whatever this says.
 - `[tui.symbols]`: replaces single symbols. In ASCII mode only the ones that are ASCII are used, so the same file works on every terminal.
 
 A terminal cannot tell Vega whether its font has a symbol. If one looks wrong (too wide, shifted, or a box), replace it here.

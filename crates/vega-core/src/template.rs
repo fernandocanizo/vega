@@ -22,7 +22,7 @@ const TUI: &str = r#"# How the terminal UI draws. Every setting is commented out
 # not UTF-8 or TERM is "linux" or "dumb", and Unicode otherwise.
 # charset = "auto"        # auto | unicode | ascii
 # The window borders. With the ASCII symbols they are always "ascii".
-# borders = "plain"       # plain | rounded | double | thick | ascii
+# borders = "rounded"     # plain | rounded | double | thick | ascii
 
 # Each symbol is a single character that is one cell wide. If one looks wrong
 # in your terminal (too wide, shifted, or a box), replace it here. With the
@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(file.uri.as_deref(), Some("https://example.com/graphql"));
         assert!(file.profiles.contains_key("example"));
         assert_eq!(file.tui.charset, Charset::Auto);
-        assert_eq!(file.tui.borders, BorderStyle::Plain);
+        assert_eq!(file.tui.borders, BorderStyle::Rounded);
         let s = file.tui.symbols;
         let symbols = [
             s.selected,

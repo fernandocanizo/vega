@@ -51,8 +51,8 @@ pub enum Charset {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BorderStyle {
-    #[default]
     Plain,
+    #[default]
     Rounded,
     Double,
     Thick,
@@ -676,17 +676,17 @@ mod tests {
         let file = load("uri = \"https://x/graphql\"\n").unwrap();
         assert_eq!(file.tui, TuiConfig::default());
         assert_eq!(file.tui.charset, Charset::Auto);
-        assert_eq!(file.tui.borders, BorderStyle::Plain);
+        assert_eq!(file.tui.borders, BorderStyle::Rounded);
     }
 
     #[test]
     fn the_tui_table_is_read() {
         let file = load(
-            "[tui]\ncharset = \"ascii\"\nborders = \"rounded\"\n\n[tui.symbols]\nselected = \"■\"\nkey_right = \">\"\n",
+            "[tui]\ncharset = \"ascii\"\nborders = \"double\"\n\n[tui.symbols]\nselected = \"■\"\nkey_right = \">\"\n",
         )
         .unwrap();
         assert_eq!(file.tui.charset, Charset::Ascii);
-        assert_eq!(file.tui.borders, BorderStyle::Rounded);
+        assert_eq!(file.tui.borders, BorderStyle::Double);
         assert_eq!(file.tui.symbols.selected.as_deref(), Some("■"));
         assert_eq!(file.tui.symbols.key_right.as_deref(), Some(">"));
         assert_eq!(file.tui.symbols.unselected, None);

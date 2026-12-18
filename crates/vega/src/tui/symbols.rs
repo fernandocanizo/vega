@@ -21,7 +21,7 @@ macro_rules! symbols {
 
         impl Symbols {
             pub fn unicode() -> Self {
-                Self { $($field: $unicode,)* border: border::PLAIN }
+                Self { $($field: $unicode,)* border: border::ROUNDED }
             }
 
             pub fn ascii() -> Self {
@@ -226,7 +226,7 @@ mod tests {
         );
         // Every symbol is documented, so the defaults alone would not pass this.
         let ascii = Symbols {
-            border: border::PLAIN,
+            border: border::ROUNDED,
             ..Symbols::ascii()
         };
         assert_eq!(resolve(&documented(true), Mode::Unicode).unwrap(), ascii);

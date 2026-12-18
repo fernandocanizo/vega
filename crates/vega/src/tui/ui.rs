@@ -1804,6 +1804,13 @@ mod tests {
         };
         let text = screen(&render(&app().with_symbols(symbols), 1_000));
         assert!(text.contains('╔') && text.contains('═'), "{text}");
+        assert!(!text.contains('╭'), "{text}");
+    }
+
+    #[test]
+    fn the_borders_are_rounded_unless_configured() {
+        let text = screen(&render(&app(), 1_000));
+        assert!(text.contains('╭') && text.contains('╯'), "{text}");
         assert!(!text.contains('┌'), "{text}");
     }
 
