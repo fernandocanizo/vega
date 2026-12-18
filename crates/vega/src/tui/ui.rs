@@ -10,6 +10,7 @@ use ratatui::{
 
 use crate::tui::app::{list_offset, App, Edit, Focus, RunState, StatusLevel, VariableRow};
 use crate::tui::connection::{AuthType, Field, Focus as ModalFocus, Modal};
+use crate::tui::line::LineEdit;
 use crate::tui::profiles::Picker;
 use vega_core::response::LineKind;
 use vega_core::selection::{NodeKind, Row};
@@ -620,14 +621,24 @@ fn draw_query(frame: &mut Frame, area: Rect, app: &App) {
     let areas =
         Layout::vertical([Constraint::Min(1), Constraint::Length(help_height)]).split(inner);
 
+    // Where the text cursor is inside the row being typed in: its column and line.
+    let mut typing = None;
     let items: Vec<ListItem> = rows
         .iter()
         .enumerate()
-        .map(|(index, row)| {
-            let edit = if index == cursor { edit } else { None };
-            variable_item(row, edit, areas[0])
+        .map(|(index, row)| match edit {
+            Some(Edit::Text(line)) if index == cursor => {
+                let (item, place) = typed_item(row, line, areas[0]);
+                typing = Some(place);
+                item
+            }
+            edit => {
+                let spans = variable_spans(row, edit.filter(|_| index == cursor));
+                ListItem::new(wrap(&spans, areas[0].width))
+            }
         })
         .collect();
+    let heights: Vec<usize> = items.iter().map(ListItem::height).collect();
     let list = List::new(items).highlight_style(focus_style());
     let mut state = ListState::default();
     if focused {
@@ -635,6 +646,18 @@ fn draw_query(frame: &mut Frame, area: Rect, app: &App) {
     }
     frame.render_stateful_widget(list, areas[0], &mut state);
     frame.render_widget(Paragraph::new(help), areas[1]);
+
+    // The terminal cursor marks the place, so moving it moves no text.
+    if let Some((column, line)) = typing.filter(|_| focused) {
+        let above: usize = heights.iter().take(cursor).skip(state.offset()).sum();
+        let x = areas[0].x.saturating_add(column);
+        let y = u16::try_from(above + line)
+            .ok()
+            .map(|down| areas[0].y.saturating_add(down));
+        if let Some(y) = y.filter(|y| *y < areas[0].bottom()) {
+            frame.set_cursor_position((x, y));
+        }
+    }
 }
 
 /// The foot of the Variables pane: why the highlighted value cannot be sent (red, on at
@@ -668,26 +691,13 @@ fn variable_help_lines(app: &App, width: usize) -> Vec<Line<'static>> {
 }
 
 /// `$name: Type = value`, with a dim note for an empty optional and a red reason for a
-/// value that cannot be sent. The row wraps inside `area` instead of running off its edge.
-fn variable_item(row: &VariableRow, edit: Option<&Edit>, area: Rect) -> ListItem<'static> {
+/// value that cannot be sent.
+fn variable_spans(row: &VariableRow, edit: Option<&Edit>) -> Vec<Span<'static>> {
     let mut spans = vec![Span::raw(format!("${}: {}", row.def.name, row.def.ty))];
     let dim = Style::default().fg(Color::DarkGray);
     let red = Style::default().fg(Color::Red);
     match edit {
-        Some(Edit::Text(line)) => {
-            let before = format!(" = {}", line.before_cursor());
-            let cursor = spans[0].content.chars().count() + before.chars().count();
-            spans.push(Span::raw(format!("{before}▏{}", line.after_cursor())));
-            // When the lines do not all fit, the ones kept end at the cursor's.
-            let height = usize::from(area.height).max(1);
-            let cursor_line = cursor / usize::from(area.width).max(1);
-            let lines: Vec<Line> = wrap(&spans, area.width)
-                .into_iter()
-                .skip((cursor_line + 1).saturating_sub(height))
-                .take(height)
-                .collect();
-            return ListItem::new(lines);
-        }
+        Some(Edit::Text(line)) => spans.push(Span::raw(format!(" = {}", line.text()))),
         Some(Edit::Choice { options, index }) => {
             let shown = options
                 .get(*index)
@@ -715,7 +725,27 @@ fn variable_item(row: &VariableRow, edit: Option<&Edit>, area: Rect) -> ListItem
             }
         },
     }
-    ListItem::new(wrap(&spans, area.width))
+    spans
+}
+
+/// The row whose value is being typed, wrapped inside `area`, and where the text cursor
+/// is in it: its column and line. When the lines do not all fit, the ones kept end at the
+/// cursor's.
+fn typed_item(row: &VariableRow, line: &LineEdit, area: Rect) -> (ListItem<'static>, (u16, usize)) {
+    let name = format!("${}: {} = ", row.def.name, row.def.ty);
+    let cursor = name.chars().count() + line.before_cursor().chars().count();
+    // The space after the text is where the cursor rests at its end.
+    let text = Span::raw(format!("{name}{} ", line.text()));
+    let width = usize::from(area.width).max(1);
+    let height = usize::from(area.height).max(1);
+    let hidden = (cursor / width + 1).saturating_sub(height);
+    let lines: Vec<Line> = wrap(&[text], area.width)
+        .into_iter()
+        .skip(hidden)
+        .take(height)
+        .collect();
+    let column = u16::try_from(cursor % width).unwrap_or(0);
+    (ListItem::new(lines), (column, cursor / width - hidden))
 }
 
 /// `spans` broken into lines of `width` characters, each character keeping its style.
@@ -1431,11 +1461,26 @@ mod tests {
         press_key(&mut app, KeyCode::Enter);
         press_key(&mut app, KeyCode::Char('4'));
         press_key(&mut app, KeyCode::Char('2'));
-        assert!(screen(&render(&app, 1_000)).contains("$id: ID! = 42▏"));
+        let text = screen(&render(&app, 1_000));
+        assert!(text.contains("$id: ID! = 42 "), "{text}");
+        assert!(!text.contains('▏'), "{text}");
+        assert_eq!(around_cursor(render(&app, 1_000)), pair("2", " "));
         press_key(&mut app, KeyCode::Enter);
         let text = screen(&render(&app, 1_000));
         assert!(text.contains("$id: ID! = 42"));
         assert!(!text.contains("required"));
+    }
+
+    /// The symbols left of and under the terminal cursor.
+    fn around_cursor(mut terminal: Terminal<TestBackend>) -> (String, String) {
+        let position = terminal.get_cursor_position().unwrap();
+        let buffer = terminal.backend().buffer();
+        let cell = |x: u16| buffer[(x, position.y)].symbol().to_string();
+        (cell(position.x - 1), cell(position.x))
+    }
+
+    fn pair(left: &str, under: &str) -> (String, String) {
+        (left.to_string(), under.to_string())
     }
 
     fn count(text: &str, wanted: char) -> usize {
@@ -1458,7 +1503,7 @@ mod tests {
         let text = screen(&render_sized(&app, 80, 30));
         assert_eq!(count(&text, 'Z'), 150, "{text}");
         assert!(text.contains("$id: ID! = Z"), "{text}");
-        assert!(text.contains('▏'), "{text}");
+        assert_eq!(around_cursor(render_sized(&app, 80, 30)), pair("Z", " "));
 
         // Saved, the row stays wrapped.
         press_key(&mut app, KeyCode::Enter);
@@ -1481,8 +1526,8 @@ mod tests {
             press_key(&mut app, KeyCode::Char('Z'));
         }
         let text = screen(&render_sized(&app, 80, 30));
-        assert!(text.contains('▏'), "{text}");
         assert!(!text.contains("$id: ID! = Z"), "{text}");
+        assert_eq!(around_cursor(render_sized(&app, 80, 30)), pair("Z", " "));
     }
 
     #[test]
@@ -1498,7 +1543,23 @@ mod tests {
         press_key(&mut app, KeyCode::Char('4'));
         press_key(&mut app, KeyCode::Char('2'));
         press_key(&mut app, KeyCode::Left);
-        assert!(screen(&render(&app, 1_000)).contains("$id: ID! = 4▏2"));
+        // Moving the cursor moves nothing else.
+        assert!(screen(&render(&app, 1_000)).contains("$id: ID! = 42 "));
+        assert_eq!(around_cursor(render(&app, 1_000)), pair("4", "2"));
+
+        // Other rows do not push it off its place.
+        let mut app = design_app_on("postcreate");
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Char(' ')); // id
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Enter);
+        for c in "ab".chars() {
+            press_key(&mut app, KeyCode::Char(c));
+        }
+        press_key(&mut app, KeyCode::Left);
+        assert_eq!(around_cursor(render(&app, 1_000)), pair("a", "b"));
     }
 
     #[test]
@@ -1516,7 +1577,8 @@ mod tests {
         }
         press_key(&mut app, KeyCode::Home);
         let text = screen(&render_sized(&app, 80, 30));
-        assert!(text.contains("$id: ID! = ▏Z"), "{text}");
+        assert!(text.contains("$id: ID! = ZZ"), "{text}");
+        assert_eq!(around_cursor(render_sized(&app, 80, 30)), pair(" ", "Z"));
     }
 
     #[test]
