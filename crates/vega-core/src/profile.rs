@@ -1,13 +1,13 @@
 //! Saved server profiles. The non-secret part (endpoint, kind of credentials, API key
 //! header name) lives in `config.toml`; the secret lives in the OS keyring.
 
-use std::{fs, io, path::Path};
+use std::{collections::BTreeMap, fs, io, path::Path};
 
 use serde::{Deserialize, Serialize};
 use toml_edit::{value, DocumentMut, Item, Table};
 
 use crate::{
-    config::{load_file_config, ConfigError, FileConfig, Settings},
+    config::{config_path, load_file_config, write_config, ConfigError, FileConfig, Settings},
     headers::{self, Header, DEFAULT_KEY_HEADER},
     secrets::{SecretError, SecretStore},
 };
@@ -270,11 +270,12 @@ pub fn delete(dir: &Path, store: &dyn SecretStore, name: &str) -> Result<(), Pro
 }
 
 /// Applies `change` to the `[profiles]` table and writes the file back through a
-/// temporary file, keeping comments and unrelated entries.
+/// temporary file, keeping comments and unrelated entries. No comment above a table is
+/// lost or moves to another table, so a commented-out setting stays in the table it
+/// documents: a new profile goes to the end of the file, a replaced one stays where it
+/// was, and the comments above a removed one stay in place.
 fn edit_config(dir: &Path, change: impl FnOnce(&mut Table)) -> Result<(), ConfigError> {
-    // Write next to the real file when `config.toml` is a symlink (dotfile setups).
-    let link = dir.join("config.toml");
-    let path = fs::canonicalize(&link).unwrap_or(link);
+    let path = config_path(dir);
     let io_error = |source: io::Error| ConfigError::Io {
         path: path.clone(),
         source,
@@ -299,21 +300,120 @@ fn edit_config(dir: &Path, change: impl FnOnce(&mut Table)) -> Result<(), Config
         })?;
     // Print `[profiles.name]` without an empty `[profiles]` header above it.
     profiles.set_implicit(true);
-    change(profiles);
-    fs::create_dir_all(dir).map_err(io_error)?;
-    let temporary = path.with_file_name(format!("config.toml.{}.tmp", std::process::id()));
-    let written = fs::write(&temporary, document.to_string())
-        .and_then(|()| match fs::metadata(&path) {
-            Ok(existing) => fs::set_permissions(&temporary, existing.permissions()),
-            Err(_) => Ok(()),
+    let before: BTreeMap<String, (String, Option<isize>)> = profiles
+        .iter()
+        .filter_map(|(name, item)| {
+            let table = item.as_table()?;
+            Some((name.to_string(), (prefix(table), table.position())))
         })
-        .and_then(|()| fs::rename(&temporary, &path));
-    if let Err(e) = written {
-        // Leave no half-written temporary file behind.
-        let _ = fs::remove_file(&temporary);
-        return Err(io_error(e));
+        .collect();
+    change(profiles);
+    let mut added = Vec::new();
+    for (name, item) in profiles.iter_mut() {
+        let Some(table) = item.as_table_mut() else {
+            continue;
+        };
+        match before.get(name.get()) {
+            Some((prefix, position)) => {
+                table.decor_mut().set_prefix(prefix.as_str());
+                table.set_position(*position);
+            }
+            None => added.push(name.get().to_string()),
+        }
     }
-    Ok(())
+    let removed: Vec<(String, Option<isize>)> = before
+        .into_iter()
+        .filter(|(name, (prefix, _))| !profiles.contains_key(name) && !prefix.trim().is_empty())
+        .map(|(_, placed)| placed)
+        .collect();
+    for (comments, position) in removed {
+        keep_comments(&mut document, &comments, position);
+    }
+    for name in added {
+        move_to_the_end(&mut document, &name);
+    }
+    write_config(dir, &path, &document.to_string()).map_err(io_error)
+}
+
+/// The comments and blank lines above the header of `table`.
+fn prefix(table: &Table) -> String {
+    table
+        .decor()
+        .prefix()
+        .and_then(|prefix| prefix.as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Calls `visit` with every table of the document that is written with a header.
+fn each_table(table: &mut Table, visit: &mut dyn FnMut(&mut Table)) {
+    if !table.is_implicit() && !table.is_dotted() {
+        visit(table);
+    }
+    for (_, item) in table.iter_mut() {
+        match item {
+            Item::Table(table) => each_table(table, visit),
+            Item::ArrayOfTables(tables) => {
+                for table in tables.iter_mut() {
+                    each_table(table, visit);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Puts `comments`, which were above a table that was at `position`, above the table
+/// that follows it, or at the end of the file when it was the last one.
+fn keep_comments(document: &mut DocumentMut, comments: &str, position: Option<isize>) {
+    let mut next: Option<isize> = None;
+    each_table(document.as_table_mut(), &mut |table| {
+        if let Some(found) = table.position().filter(|found| Some(*found) > position) {
+            next = Some(next.map_or(found, |next| next.min(found)));
+        }
+    });
+    let mut kept = false;
+    if next.is_some() {
+        each_table(document.as_table_mut(), &mut |table| {
+            if !kept && table.position() == next {
+                let below = prefix(table);
+                table.decor_mut().set_prefix(format!("{comments}{below}"));
+                kept = true;
+            }
+        });
+    }
+    if !kept {
+        let below = document.trailing().as_str().unwrap_or_default().to_string();
+        document.set_trailing(format!("{comments}{below}"));
+    }
+}
+
+/// Writes the new profile `name` after everything else, also after the comments that
+/// end the file: left there, they would read as part of the new table.
+fn move_to_the_end(document: &mut DocumentMut, name: &str) {
+    let mut last: Option<isize> = None;
+    each_table(document.as_table_mut(), &mut |table| {
+        last = last.max(table.position());
+    });
+    let mut comments = document.trailing().as_str().unwrap_or_default().to_string();
+    let Some(table) = document
+        .get_mut("profiles")
+        .and_then(Item::as_table_mut)
+        .and_then(|profiles| profiles.get_mut(name))
+        .and_then(Item::as_table_mut)
+    else {
+        return;
+    };
+    table.set_position(Some(last.map_or(0, |last| last + 1)));
+    if comments.trim().is_empty() {
+        return;
+    }
+    // A blank line shows that the comments are not about the new profile.
+    while !comments.ends_with("\n\n") {
+        comments.push('\n');
+    }
+    table.decor_mut().set_prefix(comments);
+    document.set_trailing("");
 }
 
 #[cfg(test)]
@@ -358,6 +458,38 @@ mod tests {
         let file = load_file_config(dir.path()).unwrap();
         assert_eq!(file.uri.as_deref(), Some("https://top/graphql"));
         assert_eq!(file.profiles.keys().collect::<Vec<_>>(), ["a", "b"]);
+    }
+
+    #[test]
+    fn saving_and_deleting_never_lose_or_move_a_comment() {
+        let dir = dir_with(
+            "# top\n[profiles.a]\nuri = \"https://old/graphql\"\nkind = \"none\"\n\n# about b\n[profiles.b]\nuri = \"https://b/graphql\"\nkind = \"none\"\n\n[tui]\ncharset = \"ascii\"\n# end\n",
+        );
+        let read = || std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        let store = MemoryStore::default();
+
+        // A profile saved again stays where it was, under its comment.
+        save(dir.path(), &store, "a", &settings(vec![], false)).unwrap();
+        assert_eq!(
+            read(),
+            "# top\n[profiles.a]\nuri = \"https://x/graphql\"\nkind = \"none\"\n\n# about b\n[profiles.b]\nuri = \"https://b/graphql\"\nkind = \"none\"\n\n[tui]\ncharset = \"ascii\"\n# end\n"
+        );
+
+        // A new one goes after everything, also after the comment that ends the file.
+        save(dir.path(), &store, "c", &settings(vec![], false)).unwrap();
+        assert!(
+            read().ends_with("charset = \"ascii\"\n# end\n\n[profiles.c]\nuri = \"https://x/graphql\"\nkind = \"none\"\n"),
+            "{}",
+            read()
+        );
+
+        // The comment above a deleted one stays where it was.
+        delete(dir.path(), &store, "b").unwrap();
+        delete(dir.path(), &store, "c").unwrap();
+        assert_eq!(
+            read(),
+            "# top\n[profiles.a]\nuri = \"https://x/graphql\"\nkind = \"none\"\n\n# about b\n\n[tui]\ncharset = \"ascii\"\n# end\n\n"
+        );
     }
 
     #[test]

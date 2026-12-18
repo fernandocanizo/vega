@@ -97,6 +97,8 @@ Example `config.toml`:
 uri = "https://example.com/graphql"
 ```
 
+Saving or deleting a profile keeps the comments of the file where they are. A new profile is written at the end of the file.
+
 ### Symbols and borders
 
 The terminal UI draws markers, separators and borders with symbols that not every terminal or font can show. The `[tui]` table of `config.toml` changes them. It is read when the terminal UI starts; there is no flag or environment variable for it.

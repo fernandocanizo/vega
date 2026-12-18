@@ -252,6 +252,31 @@ pub fn load_file_config(config_dir: &Path) -> Result<FileConfig, ConfigError> {
     toml::from_str(&text).map_err(|source| ConfigError::Parse { path, source })
 }
 
+/// Where `config.toml` is written: next to the real file when it is a symlink (dotfile
+/// setups), so the link stays.
+pub(crate) fn config_path(config_dir: &Path) -> PathBuf {
+    let link = config_dir.join("config.toml");
+    fs::canonicalize(&link).unwrap_or(link)
+}
+
+/// Replaces `path` (from `config_path`) by `contents` through a temporary file, so a
+/// failed write leaves the existing file whole. Keeps the permissions of the file.
+pub(crate) fn write_config(config_dir: &Path, path: &Path, contents: &str) -> io::Result<()> {
+    fs::create_dir_all(config_dir)?;
+    let temporary = path.with_file_name(format!("config.toml.{}.tmp", std::process::id()));
+    let written = fs::write(&temporary, contents)
+        .and_then(|()| match fs::metadata(path) {
+            Ok(existing) => fs::set_permissions(&temporary, existing.permissions()),
+            Err(_) => Ok(()),
+        })
+        .and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        // Leave no half-written temporary file behind.
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
