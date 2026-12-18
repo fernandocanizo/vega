@@ -191,6 +191,47 @@ mod tests {
         }
     }
 
+    /// The symbols the documented `config.toml` shows: each line there is
+    /// `# key = "default"   # where it is drawn (ASCII: fallback)`.
+    fn documented(ascii: bool) -> TuiConfig {
+        let mut text = String::from("[tui.symbols]\n");
+        for line in vega_core::template::text().lines() {
+            let Some((setting, note)) = line
+                .strip_prefix("# ")
+                .and_then(|line| line.split_once("  # "))
+            else {
+                continue;
+            };
+            match note.rsplit_once("(ASCII: ") {
+                Some((_, fallback)) if ascii => {
+                    let key = setting.split(' ').next().unwrap();
+                    let fallback = fallback.strip_suffix(')').unwrap();
+                    text.push_str(&format!("{key} = \"{fallback}\"\n"));
+                }
+                Some(_) => text.push_str(&format!("{setting}\n")),
+                None => {}
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.toml"), text).unwrap();
+        vega_core::config::load_file_config(dir.path()).unwrap().tui
+    }
+
+    #[test]
+    fn the_documented_config_shows_the_built_in_symbols() {
+        let unicode = documented(false);
+        assert_eq!(
+            resolve(&unicode, Mode::Unicode).unwrap(),
+            Symbols::unicode()
+        );
+        // Every symbol is documented, so the defaults alone would not pass this.
+        let ascii = Symbols {
+            border: border::PLAIN,
+            ..Symbols::ascii()
+        };
+        assert_eq!(resolve(&documented(true), Mode::Unicode).unwrap(), ascii);
+    }
+
     #[test]
     fn detection_follows_the_locale_and_the_terminal() {
         let utf8 = Some("en_US.UTF-8");

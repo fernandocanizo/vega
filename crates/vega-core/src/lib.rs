@@ -15,6 +15,7 @@ pub mod schema;
 pub mod search;
 pub mod secrets;
 pub mod selection;
+pub mod template;
 pub mod variables;
 pub mod xdg;
 

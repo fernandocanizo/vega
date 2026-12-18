@@ -138,6 +138,11 @@ fn main() -> anyhow::Result<()> {
     let cache_dir = xdg::cache_dir()
         .context("cannot locate the cache directory: set XDG_CACHE_HOME or HOME")?;
     if !one_shot {
+        // Best effort: the settings are documented in the file for the user to find, and
+        // the UI starts just the same on a machine where the file cannot be written.
+        if let Some(dir) = xdg::config_dir() {
+            let _ = vega_core::template::ensure(&dir);
+        }
         let detected = tui::symbols::detect(
             env_var("LC_ALL").as_deref(),
             env_var("LC_CTYPE").as_deref(),

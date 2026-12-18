@@ -930,6 +930,15 @@ fn a_redirect_is_reported_and_the_key_never_reaches_the_target() {
 }
 
 #[test]
+fn a_command_writes_no_config_file() {
+    let cache = seeded_cache(0);
+    let out = vega(&cache, &["--search", "user"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    // Only the terminal UI documents the settings in `config.toml`.
+    assert!(!cache.path().join("config").exists());
+}
+
+#[test]
 fn closed_stdout_ends_the_command_quietly() {
     let cache = seeded_cache(0);
     let mut child = Command::new(env!("CARGO_BIN_EXE_vega"))

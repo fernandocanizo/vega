@@ -97,6 +97,8 @@ Example `config.toml`:
 uri = "https://example.com/graphql"
 ```
 
+You do not have to write the file by hand. When the terminal UI starts and there is no `config.toml`, Vega creates one that lists every setting, commented out and showing its default: uncomment a line to change it. A file from an older version that has no `[tui]` table gets that part added at the end; what was in the file is not changed. Vega leaves the file alone once it has a `[tui]` table (also a commented-out one), so keep that line if you do not want the part back. The `--search`, `--describe`, `--query` and `--run` commands never write the file.
+
 Saving or deleting a profile keeps the comments of the file where they are. A new profile is written at the end of the file.
 
 ### Symbols and borders

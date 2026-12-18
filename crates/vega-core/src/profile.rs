@@ -461,6 +461,38 @@ mod tests {
     }
 
     #[test]
+    fn saving_and_deleting_keep_the_documented_settings_in_their_tables() {
+        for older in [
+            "",
+            "[profiles.old]\nuri = \"https://old/graphql\"\nkind = \"none\"\n",
+        ] {
+            let dir = dir_with(older);
+            crate::template::ensure(dir.path()).unwrap();
+            let documented = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+            let store = MemoryStore::default();
+            save(dir.path(), &store, "a", &settings(vec![], false)).unwrap();
+            save(dir.path(), &store, "b", &settings(vec![], false)).unwrap();
+
+            let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+            // Every documented line is still there, in order and before the new tables,
+            // so a setting that is uncommented stays in its own table.
+            assert!(text.starts_with(&documented), "{text}");
+            let switched_on = text
+                .replace("# charset =", "charset =")
+                .replace("# key_right =", "key_right =");
+            let file: FileConfig = toml::from_str(&switched_on).unwrap();
+            assert_eq!(file.tui.symbols.key_right.as_deref(), Some("→"));
+            assert!(file.profiles.contains_key("a") && file.profiles.contains_key("b"));
+
+            delete(dir.path(), &store, "a").unwrap();
+            delete(dir.path(), &store, "b").unwrap();
+            let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+            assert!(text.starts_with(&documented), "{text}");
+            assert!(!crate::template::ensure(dir.path()).unwrap());
+        }
+    }
+
+    #[test]
     fn saving_and_deleting_never_lose_or_move_a_comment() {
         let dir = dir_with(
             "# top\n[profiles.a]\nuri = \"https://old/graphql\"\nkind = \"none\"\n\n# about b\n[profiles.b]\nuri = \"https://b/graphql\"\nkind = \"none\"\n\n[tui]\ncharset = \"ascii\"\n# end\n",
