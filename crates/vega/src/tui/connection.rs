@@ -80,11 +80,11 @@ impl Field {
         self.label
     }
 
-    /// What to draw: the text, or one bullet per character for a secret that is not
+    /// What to draw: the text, or one `mask` per character for a secret that is not
     /// revealed.
-    pub fn display(&self) -> String {
+    pub fn display(&self, mask: char) -> String {
         if self.secret && !self.revealed {
-            "•".repeat(self.value.chars().count())
+            mask.to_string().repeat(self.value.chars().count())
         } else {
             self.value.clone()
         }
@@ -476,7 +476,7 @@ mod tests {
         let with_uri = modal();
         assert_eq!(with_uri.selected(), AuthType::NoAuth);
         assert_eq!(with_uri.focus(), Focus::Types);
-        assert_eq!(with_uri.uri().display(), "https://x.example.com/graphql");
+        assert_eq!(with_uri.uri().display('•'), "https://x.example.com/graphql");
 
         let without = Modal::new(&settings("", vec![], false));
         assert_eq!(without.focus(), Focus::Uri);
@@ -487,7 +487,7 @@ mod tests {
         let start = settings("https://x/graphql", vec![header("X-Token", "k-1")], true);
         let mut modal = Modal::new(&start);
         assert_eq!(modal.selected(), AuthType::ApiKey);
-        assert_eq!(modal.fields()[0].display(), "X-Token");
+        assert_eq!(modal.fields()[0].display('•'), "X-Token");
         assert_eq!(submitted(press(&mut modal, KeyCode::Enter)), start);
     }
 
@@ -504,7 +504,7 @@ mod tests {
         let mut modal = Modal::new(&start);
         assert_eq!(modal.selected(), AuthType::CustomHeaders);
         assert_eq!(modal.fields().len(), 4);
-        assert_eq!(modal.fields()[0].display(), "Authorization");
+        assert_eq!(modal.fields()[0].display('•'), "Authorization");
         assert_eq!(submitted(press(&mut modal, KeyCode::Enter)), start);
     }
 
@@ -513,11 +513,12 @@ mod tests {
         let mut modal = modal();
         pick(&mut modal, AuthType::Bearer);
         type_text(&mut modal, "tok-123");
-        assert_eq!(modal.fields()[0].display(), "•••••••");
+        assert_eq!(modal.fields()[0].display('•'), "•••••••");
+        assert_eq!(modal.fields()[0].display('*'), "*******");
         ctrl(&mut modal, 't');
-        assert_eq!(modal.fields()[0].display(), "tok-123");
+        assert_eq!(modal.fields()[0].display('•'), "tok-123");
         ctrl(&mut modal, 't');
-        assert_eq!(modal.fields()[0].display(), "•••••••");
+        assert_eq!(modal.fields()[0].display('•'), "•••••••");
     }
 
     #[test]
@@ -526,7 +527,7 @@ mod tests {
         pick(&mut modal, AuthType::Basic);
         type_text(&mut modal, "alice");
         ctrl(&mut modal, 't');
-        assert_eq!(modal.fields()[0].display(), "alice");
+        assert_eq!(modal.fields()[0].display('•'), "alice");
     }
 
     #[test]
@@ -592,7 +593,7 @@ mod tests {
     fn api_key_defaults_to_x_api_key_and_marks_key_only() {
         let mut modal = modal();
         pick(&mut modal, AuthType::ApiKey);
-        assert_eq!(modal.fields()[0].display(), "X-API-Key");
+        assert_eq!(modal.fields()[0].display('•'), "X-API-Key");
         press(&mut modal, KeyCode::Tab);
         type_text(&mut modal, "secret-1");
         let result = submitted(press(&mut modal, KeyCode::Enter));
@@ -772,7 +773,7 @@ mod tests {
         press(&mut modal, KeyCode::Up); // API Key
         press(&mut modal, KeyCode::Down); // Bearer again
         assert_eq!(modal.selected(), AuthType::Bearer);
-        assert_eq!(modal.fields()[0].display(), "•••");
+        assert_eq!(modal.fields()[0].display('•'), "•••");
     }
 
     #[test]
@@ -791,14 +792,14 @@ mod tests {
     fn paste_is_ignored_while_the_type_list_has_focus() {
         let mut modal = modal();
         modal.paste("whatever");
-        assert_eq!(modal.uri().display(), "https://x.example.com/graphql");
+        assert_eq!(modal.uri().display('•'), "https://x.example.com/graphql");
     }
 
     #[test]
     fn typing_is_ignored_while_the_type_list_has_focus() {
         let mut modal = modal();
         type_text(&mut modal, "abc");
-        assert_eq!(modal.uri().display(), "https://x.example.com/graphql");
+        assert_eq!(modal.uri().display('•'), "https://x.example.com/graphql");
     }
 
     #[test]
@@ -855,7 +856,7 @@ mod tests {
     fn editing_a_profile_opens_with_its_name_filled_in() {
         let start = settings("https://x/graphql", vec![], false);
         let modal = Modal::for_profile("staging", &start);
-        assert_eq!(modal.name().display(), "staging");
+        assert_eq!(modal.name().display('•'), "staging");
     }
 
     #[test]
@@ -868,6 +869,6 @@ mod tests {
     fn other_control_chords_do_not_type() {
         let mut modal = Modal::new(&settings("", vec![], false));
         ctrl(&mut modal, 'x');
-        assert_eq!(modal.uri().display(), "");
+        assert_eq!(modal.uri().display('•'), "");
     }
 }

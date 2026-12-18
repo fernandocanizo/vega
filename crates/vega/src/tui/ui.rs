@@ -12,6 +12,7 @@ use crate::tui::app::{list_offset, App, Edit, Focus, RunState, StatusLevel, Vari
 use crate::tui::connection::{AuthType, Field, Focus as ModalFocus, Modal};
 use crate::tui::line::LineEdit;
 use crate::tui::profiles::Picker;
+use crate::tui::symbols::Symbols;
 use vega_core::response::LineKind;
 use vega_core::selection::{NodeKind, Row};
 use vega_core::variables::{self, State};
@@ -83,10 +84,10 @@ pub fn draw(frame: &mut Frame, app: &App, now: u64) {
         draw_help(frame, area, app);
     }
     if let Some(modal) = &app.modal {
-        draw_connection(frame, area, modal);
+        draw_connection(frame, area, modal, app.symbols());
     }
     if let Some(picker) = &app.picker {
-        draw_picker(frame, area, picker);
+        draw_picker(frame, area, picker, app.symbols());
     }
 }
 
@@ -152,7 +153,7 @@ fn draw_help(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(Text::from(lines)), padded);
 }
 
-fn draw_connection(frame: &mut Frame, area: Rect, modal: &Modal) {
+fn draw_connection(frame: &mut Frame, area: Rect, modal: &Modal, symbols: &Symbols) {
     let width = area.width.min(86);
     let height = area.height.min(23);
     let popup = Rect::new(
@@ -180,6 +181,7 @@ fn draw_connection(frame: &mut Frame, area: Rect, modal: &Modal) {
             modal.uri(),
             uri_focused,
             usize::from(rows[0].width.saturating_sub(2)),
+            symbols,
         ))
         .block(pane("URI", uri_focused)),
         rows[0],
@@ -191,14 +193,15 @@ fn draw_connection(frame: &mut Frame, area: Rect, modal: &Modal) {
             modal.name(),
             name_focused,
             usize::from(rows[1].width.saturating_sub(2)),
+            symbols,
         ))
         .block(pane("Save as (optional, Ctrl-S)", name_focused)),
         rows[1],
     );
 
     let columns = Layout::horizontal([Constraint::Length(18), Constraint::Min(1)]).split(rows[2]);
-    draw_types(frame, columns[0], modal);
-    draw_form(frame, columns[1], modal);
+    draw_types(frame, columns[0], modal, symbols);
+    draw_form(frame, columns[1], modal, symbols);
 
     let dim = Style::default().fg(Color::DarkGray);
     let footer = match modal.error() {
@@ -215,7 +218,7 @@ fn draw_connection(frame: &mut Frame, area: Rect, modal: &Modal) {
 /// The widest a profile name gets in the picker; longer names are clipped.
 const PICKER_NAME_WIDTH: usize = 20;
 
-fn draw_picker(frame: &mut Frame, area: Rect, picker: &Picker) {
+fn draw_picker(frame: &mut Frame, area: Rect, picker: &Picker, symbols: &Symbols) {
     let width = area.width.min(76);
     let height = area.height.min(16);
     let popup = Rect::new(
@@ -255,18 +258,19 @@ fn draw_picker(frame: &mut Frame, area: Rect, picker: &Picker) {
         .take(height)
     {
         let mark = if picker.current() == Some(entry.name.as_str()) {
-            "● "
+            symbols.radio_on
         } else {
-            "  "
+            ' '
         };
-        let name = clip(&entry.name, name_width);
+        let name = clip(&entry.name, name_width, symbols.truncated);
         let text = clip(
             &format!(
-                "{mark}{name:<name_width$}  {}  ({})",
+                "{mark} {name:<name_width$}  {}  ({})",
                 entry.uri,
                 entry.kind.as_str()
             ),
             row_width,
+            symbols.truncated,
         );
         lines.push(if index == picker.selected() {
             Line::styled(text, focus_style())
@@ -278,7 +282,11 @@ fn draw_picker(frame: &mut Frame, area: Rect, picker: &Picker) {
 
     let question = match (picker.confirming(), picker.entries().get(picker.selected())) {
         (true, Some(entry)) => Line::styled(
-            clip(&format!("Delete {}? y/N", entry.name), row_width),
+            clip(
+                &format!("Delete {}? y/N", entry.name),
+                row_width,
+                symbols.truncated,
+            ),
             Style::default().fg(Color::Yellow),
         ),
         _ => Line::raw(""),
@@ -290,8 +298,8 @@ fn draw_picker(frame: &mut Frame, area: Rect, picker: &Picker) {
     frame.render_widget(Paragraph::new(vec![question, hint]), rows[1]);
 }
 
-/// `text` cut to `width` characters, ending in an ellipsis when it was longer.
-fn clip(text: &str, width: usize) -> String {
+/// `text` cut to `width` characters, ending in `truncated` when it was longer.
+fn clip(text: &str, width: usize, truncated: char) -> String {
     if text.chars().count() <= width {
         return text.to_string();
     }
@@ -299,20 +307,20 @@ fn clip(text: &str, width: usize) -> String {
         0 => String::new(),
         _ => {
             let head: String = text.chars().take(width - 1).collect();
-            format!("{head}…")
+            format!("{head}{truncated}")
         }
     }
 }
 
-fn draw_types(frame: &mut Frame, area: Rect, modal: &Modal) {
+fn draw_types(frame: &mut Frame, area: Rect, modal: &Modal, symbols: &Symbols) {
     let focused = modal.focus() == ModalFocus::Types;
     let items: Vec<ListItem> = AuthType::ALL
         .iter()
         .map(|auth| {
             let mark = if *auth == modal.selected() {
-                "●"
+                symbols.radio_on
             } else {
-                "○"
+                symbols.radio_off
             };
             ListItem::new(format!("{mark} {}", auth.label()))
         })
@@ -331,7 +339,7 @@ fn draw_types(frame: &mut Frame, area: Rect, modal: &Modal) {
     frame.render_stateful_widget(list, area, &mut state);
 }
 
-fn draw_form(frame: &mut Frame, area: Rect, modal: &Modal) {
+fn draw_form(frame: &mut Frame, area: Rect, modal: &Modal, symbols: &Symbols) {
     let title = modal.selected().label();
     let fields = modal.fields();
     let block = pane(title, matches!(modal.focus(), ModalFocus::Field(_)));
@@ -357,6 +365,7 @@ fn draw_form(frame: &mut Frame, area: Rect, modal: &Modal) {
             field,
             focused,
             usize::from(area.width.saturating_sub(2)),
+            symbols,
         ));
         // A blank line between the rows of Custom headers.
         if modal.selected() == AuthType::CustomHeaders && index % 2 == 1 {
@@ -371,10 +380,10 @@ fn draw_form(frame: &mut Frame, area: Rect, modal: &Modal) {
 
 /// A field's text, with a cursor mark when it has focus. Text wider than
 /// `width` shows its tail, so the end being typed stays visible.
-fn field_text(field: &Field, focused: bool, width: usize) -> Line<'static> {
-    let mut text = field.display();
+fn field_text(field: &Field, focused: bool, width: usize, symbols: &Symbols) -> Line<'static> {
+    let mut text = field.display(symbols.mask);
     if focused {
-        text.push('▏');
+        text.push(symbols.cursor);
     }
     let total = text.chars().count();
     if total > width {
@@ -383,7 +392,7 @@ fn field_text(field: &Field, focused: bool, width: usize) -> Line<'static> {
             1 => text.chars().skip(total - 1).collect(),
             _ => {
                 let tail: String = text.chars().skip(total - (width - 1)).collect();
-                format!("…{tail}")
+                format!("{}{tail}", symbols.truncated)
             }
         };
     }
@@ -633,7 +642,7 @@ fn draw_query(frame: &mut Frame, area: Rect, app: &App) {
                 item
             }
             edit => {
-                let spans = variable_spans(row, edit.filter(|_| index == cursor));
+                let spans = variable_spans(row, edit.filter(|_| index == cursor), app.symbols());
                 ListItem::new(wrap(&spans, areas[0].width))
             }
         })
@@ -667,10 +676,11 @@ fn variable_help_lines(app: &App, width: usize) -> Vec<Line<'static>> {
     let Some(help) = app.variable_help() else {
         return Vec::new();
     };
+    let symbols = app.symbols();
     let mut lines = Vec::new();
     if let Some(reason) = help.reason.filter(|_| width > 0) {
         let red = Style::default().fg(Color::Red);
-        let text: Vec<char> = format!("← {reason}").chars().collect();
+        let text: Vec<char> = format!("{} {reason}", symbols.points_at).chars().collect();
         let mut chunks = text.chunks(width);
         for index in 0..REASON_LINES {
             let Some(chunk) = chunks.next() else {
@@ -678,13 +688,17 @@ fn variable_help_lines(app: &App, width: usize) -> Vec<Line<'static>> {
             };
             let mut line: String = chunk.iter().collect();
             if index + 1 == REASON_LINES && chunks.len() > 0 {
-                line = clip(&format!("{line}…"), width);
+                line = clip(
+                    &format!("{line}{}", symbols.truncated),
+                    width,
+                    symbols.truncated,
+                );
             }
             lines.push(Line::styled(line, red));
         }
     }
     lines.push(Line::styled(
-        clip(&help.tip, width),
+        clip(&help.tip, width, symbols.truncated),
         Style::default().fg(Color::DarkGray),
     ));
     lines
@@ -692,7 +706,7 @@ fn variable_help_lines(app: &App, width: usize) -> Vec<Line<'static>> {
 
 /// `$name: Type = value`, with a dim note for an empty optional and a red reason for a
 /// value that cannot be sent.
-fn variable_spans(row: &VariableRow, edit: Option<&Edit>) -> Vec<Span<'static>> {
+fn variable_spans(row: &VariableRow, edit: Option<&Edit>, symbols: &Symbols) -> Vec<Span<'static>> {
     let mut spans = vec![Span::raw(format!("${}: {}", row.def.name, row.def.ty))];
     let dim = Style::default().fg(Color::DarkGray);
     let red = Style::default().fg(Color::Red);
@@ -704,7 +718,10 @@ fn variable_spans(row: &VariableRow, edit: Option<&Edit>) -> Vec<Span<'static>> 
                 .map(String::as_str)
                 .filter(|option| !option.is_empty())
                 .unwrap_or("(unset)");
-            spans.push(Span::raw(format!(" = ‹{shown}›")));
+            spans.push(Span::raw(format!(
+                " = {}{shown}{}",
+                symbols.quote_open, symbols.quote_close
+            )));
         }
         None => match &row.state {
             State::Value(value) => {
@@ -718,10 +735,16 @@ fn variable_spans(row: &VariableRow, edit: Option<&Edit>) -> Vec<Span<'static>> 
                 spans.push(Span::styled(note, dim));
             }
             State::Invalid(reason) if row.raw.is_empty() => {
-                spans.push(Span::styled(format!("  ← {reason}"), red));
+                spans.push(Span::styled(
+                    format!("  {} {reason}", symbols.points_at),
+                    red,
+                ));
             }
             State::Invalid(reason) => {
-                spans.push(Span::styled(format!(" = {}  ← {reason}", row.raw), red));
+                spans.push(Span::styled(
+                    format!(" = {}  {} {reason}", row.raw, symbols.points_at),
+                    red,
+                ));
             }
         },
     }
@@ -1155,6 +1178,39 @@ mod tests {
         let text = screen(&render(&app, 0));
         assert!(text.contains("X-One"));
         assert!(text.contains("X-Two"));
+    }
+
+    #[test]
+    fn the_connection_modal_draws_no_unicode_symbol_in_ascii() {
+        use crate::tui::symbols::Symbols;
+        let mut app = App::empty(Settings {
+            uri: "https://x.example.com/graphql".into(),
+            ..empty_settings()
+        })
+        .with_symbols(Symbols::ascii());
+        ctrl(&mut app, 'k');
+        for _ in 0..4 {
+            key(&mut app, KeyCode::Down);
+        }
+        key(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::Tab);
+        for c in "secret".chars() {
+            key(&mut app, KeyCode::Char(c));
+        }
+        let text = screen(&render(&app, 0));
+        for symbol in ['●', '○', '•', '▏', '…'] {
+            assert!(!text.contains(symbol), "{symbol} in {text}");
+        }
+        assert!(text.contains("* Custom headers"), "{text}");
+        assert!(text.contains("o Bearer"), "{text}");
+        assert!(text.contains("******_"), "{text}");
+    }
+
+    #[test]
+    fn clipped_text_ends_with_the_truncated_symbol() {
+        assert_eq!(clip("abcdef", 4, '~'), "abc~");
+        assert_eq!(clip("abc", 4, '~'), "abc");
+        assert_eq!(clip("abcdef", 0, '~'), "");
     }
 
     #[test]

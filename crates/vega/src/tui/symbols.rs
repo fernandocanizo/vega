@@ -55,6 +55,14 @@ symbols! {
     fold_closed: '▸', '>';
     fold_open: '▾', 'v';
     recursive: '↻', '@';
+    radio_on: '●', '*';
+    radio_off: '○', 'o';
+    mask: '•', '*';
+    cursor: '▏', '_';
+    truncated: '…', '~';
+    quote_open: '‹', '<';
+    quote_close: '›', '>';
+    points_at: '←', '<';
 }
 
 impl Default for Symbols {
@@ -109,15 +117,7 @@ pub fn resolve(config: &TuiConfig, detected: Mode) -> anyhow::Result<Symbols> {
     // Symbols the UI does not read from the set yet are checked all the same.
     let configured = &config.symbols;
     for (key, value) in [
-        ("radio_on", &configured.radio_on),
-        ("radio_off", &configured.radio_off),
-        ("mask", &configured.mask),
-        ("cursor", &configured.cursor),
-        ("truncated", &configured.truncated),
         ("separator", &configured.separator),
-        ("quote_open", &configured.quote_open),
-        ("quote_close", &configured.quote_close),
-        ("points_at", &configured.points_at),
         ("key_up", &configured.key_up),
         ("key_down", &configured.key_down),
         ("key_left", &configured.key_left),
@@ -198,6 +198,22 @@ mod tests {
             ('x', '.', '*', '-')
         );
         assert_eq!((a.fold_closed, a.fold_open, a.recursive), ('>', 'v', '@'));
+        assert_eq!(
+            (u.radio_on, u.radio_off, u.mask, u.cursor),
+            ('●', '○', '•', '▏')
+        );
+        assert_eq!(
+            (u.truncated, u.quote_open, u.quote_close, u.points_at),
+            ('…', '‹', '›', '←')
+        );
+        assert_eq!(
+            (a.radio_on, a.radio_off, a.mask, a.cursor),
+            ('*', 'o', '*', '_')
+        );
+        assert_eq!(
+            (a.truncated, a.quote_open, a.quote_close, a.points_at),
+            ('~', '<', '>', '<')
+        );
         assert_eq!(Symbols::default(), u);
     }
 

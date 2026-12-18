@@ -1734,7 +1734,10 @@ impl App {
                 !find.text.is_empty() && first_match(&self.design_rows(), &find.text, 0).is_none();
             let suffix = if missed { " · no match" } else { "" };
             return (
-                format!("Find: {}▏{suffix} · Enter to stop", find.text),
+                format!(
+                    "Find: {}{}{suffix} · Enter to stop",
+                    find.text, self.symbols.cursor
+                ),
                 StatusLevel::Typing,
             );
         }
@@ -1870,7 +1873,7 @@ mod tests {
         app.open_picker(vec![]);
         press(&mut app, KeyCode::Char('n'));
         assert!(app.picker.is_none());
-        assert_eq!(app.modal.as_ref().unwrap().uri().display(), "");
+        assert_eq!(app.modal.as_ref().unwrap().uri().display('•'), "");
     }
 
     #[test]
@@ -1922,7 +1925,7 @@ mod tests {
         app.open_picker(vec![entry("a")]);
         app.edit_profile("a".into(), settings("https://x/graphql"));
         assert!(app.picker.is_none());
-        assert_eq!(app.modal.as_ref().unwrap().name().display(), "a");
+        assert_eq!(app.modal.as_ref().unwrap().name().display('•'), "a");
     }
 
     #[test]
