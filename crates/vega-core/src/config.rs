@@ -20,6 +20,69 @@ pub struct FileConfig {
     /// Saved servers. The credentials of a profile are in the OS keyring, not here.
     #[serde(default)]
     pub profiles: BTreeMap<String, Profile>,
+    /// How the terminal UI draws; plain data, interpreted by the binary.
+    #[serde(default)]
+    pub tui: TuiConfig,
+}
+
+/// The `[tui]` table.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TuiConfig {
+    #[serde(default)]
+    pub charset: Charset,
+    #[serde(default)]
+    pub borders: BorderStyle,
+    #[serde(default)]
+    pub symbols: SymbolOverrides,
+}
+
+/// Which built-in symbols to start from; `Auto` asks the environment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Charset {
+    #[default]
+    Auto,
+    Unicode,
+    Ascii,
+}
+
+/// A complete set of window borders.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BorderStyle {
+    #[default]
+    Plain,
+    Rounded,
+    Double,
+    Thick,
+    Ascii,
+}
+
+/// The `[tui.symbols]` table: one optional replacement per symbol the UI draws.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SymbolOverrides {
+    pub selected: Option<String>,
+    pub unselected: Option<String>,
+    pub required: Option<String>,
+    pub bullet: Option<String>,
+    pub fold_closed: Option<String>,
+    pub fold_open: Option<String>,
+    pub recursive: Option<String>,
+    pub radio_on: Option<String>,
+    pub radio_off: Option<String>,
+    pub mask: Option<String>,
+    pub cursor: Option<String>,
+    pub truncated: Option<String>,
+    pub separator: Option<String>,
+    pub quote_open: Option<String>,
+    pub quote_close: Option<String>,
+    pub points_at: Option<String>,
+    pub key_up: Option<String>,
+    pub key_down: Option<String>,
+    pub key_left: Option<String>,
+    pub key_right: Option<String>,
 }
 
 /// Credentials as read from the environment and flags. It has no `Debug` on purpose.
@@ -575,5 +638,46 @@ mod tests {
             load_file_config(dir.path()),
             Err(ConfigError::Parse { .. })
         ));
+    }
+
+    fn load(text: &str) -> Result<FileConfig, ConfigError> {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.toml"), text).unwrap();
+        load_file_config(dir.path())
+    }
+
+    #[test]
+    fn a_config_without_a_tui_table_has_the_defaults() {
+        let file = load("uri = \"https://x/graphql\"\n").unwrap();
+        assert_eq!(file.tui, TuiConfig::default());
+        assert_eq!(file.tui.charset, Charset::Auto);
+        assert_eq!(file.tui.borders, BorderStyle::Plain);
+    }
+
+    #[test]
+    fn the_tui_table_is_read() {
+        let file = load(
+            "[tui]\ncharset = \"ascii\"\nborders = \"rounded\"\n\n[tui.symbols]\nselected = \"■\"\nkey_right = \">\"\n",
+        )
+        .unwrap();
+        assert_eq!(file.tui.charset, Charset::Ascii);
+        assert_eq!(file.tui.borders, BorderStyle::Rounded);
+        assert_eq!(file.tui.symbols.selected.as_deref(), Some("■"));
+        assert_eq!(file.tui.symbols.key_right.as_deref(), Some(">"));
+        assert_eq!(file.tui.symbols.unselected, None);
+    }
+
+    #[test]
+    fn unknown_tui_keys_and_values_are_parse_errors_that_list_the_valid_ones() {
+        for (text, valid) in [
+            ("[tui]\ncolour = \"x\"\n", "charset"),
+            ("[tui.symbols]\nselectd = \"x\"\n", "selected"),
+            ("[tui]\ncharset = \"utf8\"\n", "unicode"),
+            ("[tui]\nborders = \"dotted\"\n", "rounded"),
+        ] {
+            let error = load(text).unwrap_err();
+            assert!(matches!(error, ConfigError::Parse { .. }), "{text}");
+            assert!(error.to_string().contains(valid), "{error}");
+        }
     }
 }

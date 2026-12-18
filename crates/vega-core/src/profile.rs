@@ -347,12 +347,14 @@ mod tests {
 
     #[test]
     fn saving_keeps_comments_and_other_entries() {
-        let dir = dir_with("# my servers\nuri = \"https://top/graphql\"\n");
+        let dir =
+            dir_with("# my servers\nuri = \"https://top/graphql\"\n\n[tui]\ncharset = \"ascii\"\n");
         let store = MemoryStore::default();
         save(dir.path(), &store, "a", &settings(vec![], false)).unwrap();
         save(dir.path(), &store, "b", &settings(vec![], false)).unwrap();
         let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
         assert!(text.contains("# my servers"), "{text}");
+        assert!(text.contains("[tui]\ncharset = \"ascii\""), "{text}");
         let file = load_file_config(dir.path()).unwrap();
         assert_eq!(file.uri.as_deref(), Some("https://top/graphql"));
         assert_eq!(file.profiles.keys().collect::<Vec<_>>(), ["a", "b"]);
