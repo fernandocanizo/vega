@@ -97,6 +97,51 @@ Example `config.toml`:
 uri = "https://example.com/graphql"
 ```
 
+### Symbols and borders
+
+The terminal UI draws markers, separators and borders with symbols that not every terminal or font can show. The `[tui]` table of `config.toml` changes them. It is read when the terminal UI starts; there is no flag or environment variable for it.
+
+```toml
+[tui]
+charset = "auto"        # auto | unicode | ascii
+borders = "plain"       # plain | rounded | double | thick | ascii
+
+[tui.symbols]
+selected = "■"
+unselected = "□"
+```
+
+- `charset`: which built-in symbols to use. `auto` (the default) uses ASCII when the locale (`LC_ALL`, `LC_CTYPE` or `LANG`, the first one set) is not UTF-8 or `TERM` is `linux` or `dumb`, and Unicode otherwise. `unicode` and `ascii` force one.
+- `borders`: the style of the window borders, always a complete set. In ASCII mode the borders are `ascii` whatever this says.
+- `[tui.symbols]`: replaces single symbols. In ASCII mode only the ones that are ASCII are used, so the same file works on every terminal.
+
+A terminal cannot tell Vega whether its font has a symbol. If one looks wrong (too wide, shifted, or a box), replace it here.
+
+| Key | Default | ASCII | Where it is drawn |
+| --- | --- | --- | --- |
+| `selected` | `✓` | `x` | a selected field or optional argument |
+| `unselected` | `·` | `.` | an unselected one |
+| `required` | `▪` | `*` | a required argument |
+| `bullet` | `•` | `-` | a row of a tree that is only for reading |
+| `fold_closed` | `▸` | `>` | a collapsed node |
+| `fold_open` | `▾` | `v` | an expanded node |
+| `recursive` | `↻` | `@` | a recursive type |
+| `radio_on` | `●` | `*` | the current profile and the chosen authentication type |
+| `radio_off` | `○` | `o` | the other authentication types |
+| `mask` | `•` | `*` | each character of a hidden secret |
+| `cursor` | `▏` | `_` | the cursor of the find line and of the connection fields |
+| `truncated` | `…` | `~` | where text was cut to fit |
+| `separator` | `·` | `\|` | between hints, in titles and in the status bar |
+| `quote_open` | `‹` | `<` | before the choice shown for a variable |
+| `quote_close` | `›` | `>` | after it |
+| `points_at` | `←` | `<` | before the reason a variable value is not valid |
+| `key_up` | `↑` | `^` | the Up key in hints and help |
+| `key_down` | `↓` | `v` | the Down key |
+| `key_left` | `←` | `<` | the Left key |
+| `key_right` | `→` | `>` | the Right key |
+
+A symbol must be a single character that takes one cell; with anything else the terminal UI does not start and says which key is wrong. An unknown key, or an unknown value for `charset` or `borders`, is an error that lists the valid ones.
+
 ## Profiles
 
 A profile is a named server: an endpoint plus its credentials. The endpoint and the authentication kind are stored in `config.toml`; the secret goes to the OS keyring, never to a file. Saving needs a keyring (Secret Service on Linux, such as GNOME Keyring or KWallet).
