@@ -774,27 +774,29 @@ fn tree_item(app: &App, row: &Row) -> ListItem<'static> {
         .design
         .as_ref()
         .is_some_and(|design| !design.read_only());
-    let checkbox = if app.is_selected(&row.node.path) {
-        "✓ "
-    } else {
-        "· "
-    };
+    let symbols = app.symbols();
     let marker = match row.node.kind {
-        NodeKind::Composite if row.expanded => "▾ ",
-        NodeKind::Composite => "▸ ",
-        NodeKind::Recursive => "↻ ",
-        NodeKind::Required if editable => "▪ ",
-        NodeKind::Leaf | NodeKind::Optional if editable => checkbox,
-        NodeKind::Leaf | NodeKind::Required | NodeKind::Optional => "• ",
+        NodeKind::Composite if row.expanded => symbols.fold_open,
+        NodeKind::Composite => symbols.fold_closed,
+        NodeKind::Recursive => symbols.recursive,
+        NodeKind::Required if editable => symbols.required,
+        NodeKind::Leaf | NodeKind::Optional if editable => {
+            if app.is_selected(&row.node.path) {
+                symbols.selected
+            } else {
+                symbols.unselected
+            }
+        }
+        NodeKind::Leaf | NodeKind::Required | NodeKind::Optional => symbols.bullet,
     };
     // A leaf that has arguments also shows whether its `args` group is open.
     let fold = match (row.node.kind, row.node.has_args) {
-        (NodeKind::Leaf, true) if row.expanded => "▾ ",
-        (NodeKind::Leaf, true) => "▸ ",
-        _ => "",
+        (NodeKind::Leaf, true) if row.expanded => format!("{} ", symbols.fold_open),
+        (NodeKind::Leaf, true) => format!("{} ", symbols.fold_closed),
+        _ => String::new(),
     };
     ListItem::new(Line::raw(format!(
-        "{}{fold}{marker}{}",
+        "{}{fold}{marker} {}",
         "  ".repeat(row.depth),
         row.node.label
     )))
@@ -1324,6 +1326,18 @@ mod tests {
     fn press_key(app: &mut App, code: ratatui::crossterm::event::KeyCode) {
         use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
         app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    #[test]
+    fn the_tree_draws_the_markers_of_the_symbol_set() {
+        use crate::tui::symbols::Symbols;
+        use ratatui::crossterm::event::KeyCode;
+        let mut app = design_app_on("me").with_symbols(Symbols::ascii());
+        let text = screen(&render(&app, 1_000));
+        assert!(text.contains(". id: ID!"), "{text}");
+        press_key(&mut app, KeyCode::Down);
+        press_key(&mut app, KeyCode::Char(' '));
+        assert!(screen(&render(&app, 1_000)).contains("x id: ID!"));
     }
 
     #[test]

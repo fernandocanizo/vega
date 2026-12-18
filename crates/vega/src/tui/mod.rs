@@ -6,6 +6,7 @@ pub mod clipboard;
 pub mod connection;
 pub mod line;
 pub mod profiles;
+pub mod symbols;
 pub mod ui;
 
 use std::{
@@ -51,6 +52,7 @@ enum Update {
 pub struct Startup {
     pub profile_name: Option<String>,
     pub notice: Option<String>,
+    pub symbols: symbols::Symbols,
 }
 
 /// Runs the TUI. `entry` is the cached schema for the endpoint, if any; without one the
@@ -69,7 +71,8 @@ pub fn run(
         None => App::empty(settings),
     }
     .with_profile_name(startup.profile_name)
-    .with_notice(startup.notice);
+    .with_notice(startup.notice)
+    .with_symbols(startup.symbols);
     // With no endpoint the modal is open; saved profiles make the picker the first screen.
     if app.modal.is_some() {
         if let Ok(file) = read_profiles(config_dir.as_deref()) {

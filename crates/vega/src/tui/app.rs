@@ -18,6 +18,7 @@ use vega_core::variables::{self, Editor, State, Values};
 use crate::tui::connection::{Modal, Outcome};
 use crate::tui::line::LineEdit;
 use crate::tui::profiles::{Entry, Outcome as PickerOutcome, Picker};
+use crate::tui::symbols::Symbols;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -358,6 +359,8 @@ pub struct App {
     pending_import: Option<Imported>,
     run_seq: u64,
     run_in_flight: bool,
+    /// What every marker, separator and key name is drawn with.
+    symbols: Symbols,
 }
 
 /// `https://nexus.example.com/graphql` becomes `nexus.example.com`.
@@ -426,6 +429,7 @@ impl App {
             pending_import: None,
             run_seq: 0,
             run_in_flight: false,
+            symbols: Symbols::default(),
         }
     }
 
@@ -446,6 +450,16 @@ impl App {
     pub fn with_notice(mut self, notice: Option<String>) -> Self {
         self.notice = notice;
         self
+    }
+
+    /// Draws with `symbols` instead of the Unicode set (used once, at startup).
+    pub fn with_symbols(mut self, symbols: Symbols) -> Self {
+        self.symbols = symbols;
+        self
+    }
+
+    pub fn symbols(&self) -> &Symbols {
+        &self.symbols
     }
 
     /// An app with no schema yet. Without an endpoint it opens the connection modal.

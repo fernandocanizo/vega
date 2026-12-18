@@ -74,9 +74,13 @@ fn main() -> anyhow::Result<()> {
         .flatten()
         .any(|uri| !uri.is_empty());
     let mut file_config = match xdg::config_dir() {
-        Some(dir) if profile_name.is_some() || !has_endpoint => config::load_file_config(&dir)?,
+        // The terminal UI always reads the file: its `[tui]` table says how to draw.
+        Some(dir) if profile_name.is_some() || !has_endpoint || !one_shot => {
+            config::load_file_config(&dir)?
+        }
         _ => FileConfig::default(),
     };
+    let tui_config = file_config.tui.clone();
     let auth = AuthInput {
         key: env_var("VEGA_GRAPHQL_KEY"),
         key_header: cli
@@ -134,7 +138,14 @@ fn main() -> anyhow::Result<()> {
     let cache_dir = xdg::cache_dir()
         .context("cannot locate the cache directory: set XDG_CACHE_HOME or HOME")?;
     if !one_shot {
+        let detected = tui::symbols::detect(
+            env_var("LC_ALL").as_deref(),
+            env_var("LC_CTYPE").as_deref(),
+            env_var("LANG").as_deref(),
+            env_var("TERM").as_deref(),
+        );
         let startup = tui::Startup {
+            symbols: tui::symbols::resolve(&tui_config, detected)?,
             notice: profile_name
                 .as_deref()
                 .zip(warning)

@@ -3263,6 +3263,7 @@ dependencies = [
  "ratatui",
  "serde_json",
  "tempfile",
+ "unicode-width",
  "vega-core",
 ]
 
