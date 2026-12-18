@@ -2,8 +2,9 @@
 //! then the symbols configured in `[tui.symbols]`.
 
 use anyhow::bail;
+use ratatui::symbols::border;
 use unicode_width::UnicodeWidthChar;
-use vega_core::config::{Charset, SymbolOverrides, TuiConfig};
+use vega_core::config::{BorderStyle, Charset, SymbolOverrides, TuiConfig};
 
 /// Declares the symbols once: the field, its Unicode form and its ASCII form. The field
 /// name is also the key in `[tui.symbols]`.
@@ -14,15 +15,17 @@ macro_rules! symbols {
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub struct Symbols {
             $(pub $field: char,)*
+            /// The window borders: always a complete, matching set.
+            pub border: border::Set<'static>,
         }
 
         impl Symbols {
             pub fn unicode() -> Self {
-                Self { $($field: $unicode,)* }
+                Self { $($field: $unicode,)* border: border::PLAIN }
             }
 
             pub fn ascii() -> Self {
-                Self { $($field: $ascii,)* }
+                Self { $($field: $ascii,)* border: ASCII_BORDER }
             }
 
             /// Replaces the built-in symbols by the configured ones. Each one is checked
@@ -69,6 +72,18 @@ symbols! {
     key_left: '←', '<';
     key_right: '→', '>';
 }
+
+/// Borders for a terminal that draws no box characters.
+const ASCII_BORDER: border::Set<'static> = border::Set {
+    top_left: "+",
+    top_right: "+",
+    bottom_left: "+",
+    bottom_right: "+",
+    vertical_left: "|",
+    vertical_right: "|",
+    horizontal_top: "-",
+    horizontal_bottom: "-",
+};
 
 impl Symbols {
     /// One of the UI's own texts (a hint, a key name, a title), written with the Unicode
@@ -126,7 +141,8 @@ pub fn detect(
 }
 
 /// The set to draw with: the built-in one for the mode (`charset`, or `detected` on
-/// auto), then the configured symbols. In ASCII mode only ASCII ones are used.
+/// auto), then the configured symbols and border style. In ASCII mode only ASCII
+/// symbols are used.
 pub fn resolve(config: &TuiConfig, detected: Mode) -> anyhow::Result<Symbols> {
     let mode = match config.charset {
         Charset::Auto => detected,
@@ -138,6 +154,16 @@ pub fn resolve(config: &TuiConfig, detected: Mode) -> anyhow::Result<Symbols> {
         Mode::Ascii => Symbols::ascii(),
     };
     symbols.configure(&config.symbols, mode == Mode::Ascii)?;
+    // In ASCII mode the borders stay ASCII, whatever style is configured.
+    if mode == Mode::Unicode {
+        symbols.border = match config.borders {
+            BorderStyle::Plain => border::PLAIN,
+            BorderStyle::Rounded => border::ROUNDED,
+            BorderStyle::Double => border::DOUBLE,
+            BorderStyle::Thick => border::THICK,
+            BorderStyle::Ascii => ASCII_BORDER,
+        };
+    }
     Ok(symbols)
 }
 
@@ -277,6 +303,54 @@ mod tests {
                 assert!(error.contains("fold_open"), "{value:?}: {error}");
                 assert!(error.contains("one cell"), "{value:?}: {error}");
             }
+        }
+    }
+
+    #[test]
+    fn the_border_style_selects_a_complete_set() {
+        use ratatui::symbols::border;
+        use vega_core::config::BorderStyle;
+        for (style, expected) in [
+            (BorderStyle::Plain, border::PLAIN),
+            (BorderStyle::Rounded, border::ROUNDED),
+            (BorderStyle::Double, border::DOUBLE),
+            (BorderStyle::Thick, border::THICK),
+        ] {
+            let config = TuiConfig {
+                charset: Charset::Unicode,
+                borders: style,
+                ..Default::default()
+            };
+            assert_eq!(resolve(&config, Mode::Unicode).unwrap().border, expected);
+        }
+    }
+
+    #[test]
+    fn ascii_borders_are_plus_minus_and_bar_and_are_forced_in_ascii_mode() {
+        use vega_core::config::BorderStyle;
+        let unicode = TuiConfig {
+            charset: Charset::Unicode,
+            borders: BorderStyle::Ascii,
+            ..Default::default()
+        };
+        let forced = TuiConfig {
+            charset: Charset::Ascii,
+            borders: BorderStyle::Double,
+            ..Default::default()
+        };
+        for config in [unicode, forced] {
+            let set = resolve(&config, Mode::Unicode).unwrap().border;
+            assert_eq!(
+                (
+                    set.top_left,
+                    set.top_right,
+                    set.bottom_left,
+                    set.bottom_right
+                ),
+                ("+", "+", "+", "+")
+            );
+            assert_eq!((set.horizontal_top, set.horizontal_bottom), ("-", "-"));
+            assert_eq!((set.vertical_left, set.vertical_right), ("|", "|"));
         }
     }
 

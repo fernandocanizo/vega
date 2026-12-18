@@ -140,7 +140,7 @@ fn draw_help(frame: &mut Frame, area: Rect, app: &App) {
         height,
     );
 
-    let block = Block::default().borders(Borders::ALL).title(title);
+    let block = bordered(app.symbols()).title(title);
     let inner = block.inner(popup);
     frame.render_widget(Clear, popup);
     frame.render_widget(block, popup);
@@ -162,7 +162,7 @@ fn draw_connection(frame: &mut Frame, area: Rect, modal: &Modal, symbols: &Symbo
         width,
         height,
     );
-    let block = Block::default().borders(Borders::ALL).title("Connection");
+    let block = bordered(symbols).title("Connection");
     let inner = block.inner(popup);
     frame.render_widget(Clear, popup);
     frame.render_widget(block, popup);
@@ -183,7 +183,7 @@ fn draw_connection(frame: &mut Frame, area: Rect, modal: &Modal, symbols: &Symbo
             usize::from(rows[0].width.saturating_sub(2)),
             symbols,
         ))
-        .block(pane("URI", uri_focused)),
+        .block(pane("URI", uri_focused, symbols)),
         rows[0],
     );
 
@@ -195,7 +195,7 @@ fn draw_connection(frame: &mut Frame, area: Rect, modal: &Modal, symbols: &Symbo
             usize::from(rows[1].width.saturating_sub(2)),
             symbols,
         ))
-        .block(pane("Save as (optional, Ctrl-S)", name_focused)),
+        .block(pane("Save as (optional, Ctrl-S)", name_focused, symbols)),
         rows[1],
     );
 
@@ -227,8 +227,7 @@ fn draw_picker(frame: &mut Frame, area: Rect, picker: &Picker, symbols: &Symbols
         width,
         height,
     );
-    let block = Block::default()
-        .borders(Borders::ALL)
+    let block = bordered(symbols)
         .title("Profiles")
         .border_style(Style::default().fg(FOCUS));
     let inner = block.inner(popup);
@@ -334,7 +333,7 @@ fn draw_types(frame: &mut Frame, area: Rect, modal: &Modal, symbols: &Symbols) {
         );
     }
     let list = List::new(items)
-        .block(pane("Type", focused))
+        .block(pane("Type", focused, symbols))
         .highlight_style(focus_style());
     frame.render_stateful_widget(list, area, &mut state);
 }
@@ -342,7 +341,11 @@ fn draw_types(frame: &mut Frame, area: Rect, modal: &Modal, symbols: &Symbols) {
 fn draw_form(frame: &mut Frame, area: Rect, modal: &Modal, symbols: &Symbols) {
     let title = modal.selected().label();
     let fields = modal.fields();
-    let block = pane(title, matches!(modal.focus(), ModalFocus::Field(_)));
+    let block = pane(
+        title,
+        matches!(modal.focus(), ModalFocus::Field(_)),
+        symbols,
+    );
     if fields.is_empty() {
         frame.render_widget(
             Paragraph::new("No credentials are sent.").block(block),
@@ -426,7 +429,7 @@ fn draw_search(frame: &mut Frame, area: Rect, app: &App) {
     let title = app
         .symbols()
         .text("Search (type to filter · Enter/→ open · Ctrl-Q quit · ? help)");
-    let block = pane(&title, !overlay_open(app));
+    let block = pane(&title, !overlay_open(app), app.symbols());
     frame.render_widget(Paragraph::new(app.query.as_str()).block(block), area);
     if let Some(position) = search_cursor(app, area) {
         frame.set_cursor_position(position);
@@ -449,9 +452,7 @@ fn draw_hits(frame: &mut Frame, area: Rect, app: &App) {
         .iter()
         .map(|hit| ListItem::new(Line::raw(hit.path.clone())))
         .collect();
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(format!("Results ({})", app.hits.len()));
+    let block = bordered(app.symbols()).title(format!("Results ({})", app.hits.len()));
     let selected = (!app.hits.is_empty() && !overlay_open(app)).then_some(app.hit_index);
     draw_centered_list(frame, area, items, block, selected);
 }
@@ -487,8 +488,15 @@ fn split_column(area: Rect) -> [Rect; 2] {
 }
 
 /// A bordered pane; the focused one gets a highlighted border.
-fn pane<'a>(title: &'a str, focused: bool) -> Block<'a> {
-    let block = Block::default().borders(Borders::ALL).title(title);
+/// A block with all four borders, drawn with the border set in use.
+fn bordered(symbols: &Symbols) -> Block<'static> {
+    Block::default()
+        .borders(Borders::ALL)
+        .border_set(symbols.border)
+}
+
+fn pane<'a>(title: &'a str, focused: bool, symbols: &Symbols) -> Block<'a> {
+    let block = bordered(symbols).title(title);
     if focused {
         block.border_style(Style::default().fg(FOCUS))
     } else {
@@ -508,7 +516,7 @@ fn has_focus(app: &App, focus: Focus) -> bool {
 /// much of them as fits next to the title.
 fn hinted_pane<'a>(app: &App, focus: Focus, title: &'a str, width: u16) -> Block<'a> {
     let focused = has_focus(app, focus);
-    let block = pane(title, focused);
+    let block = pane(title, focused, app.symbols());
     if !focused {
         return block;
     }
@@ -543,7 +551,7 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App, rows: &[Row], cursor: 
         draw_centered_list(frame, parts[0], items, block, selected);
     }
 
-    let description = Block::default().borders(Borders::ALL).title("Description");
+    let description = bordered(app.symbols()).title("Description");
     frame.render_widget(
         Paragraph::new(app.current_description())
             .wrap(Wrap { trim: false })
@@ -1778,19 +1786,25 @@ mod tests {
         screens
     }
 
-    fn is_box_drawing(c: char) -> bool {
-        ('\u{2500}'..='\u{257F}').contains(&c)
-    }
-
     #[test]
     fn ascii_mode_draws_only_ascii_from_vega_itself() {
         for text in ascii_screens() {
-            let stray: String = text
-                .chars()
-                .filter(|c| !c.is_ascii() && !is_box_drawing(*c))
-                .collect();
+            let stray: String = text.chars().filter(|c| !c.is_ascii()).collect();
             assert!(stray.is_empty(), "{stray:?} in {text}");
         }
+    }
+
+    #[test]
+    fn the_configured_border_style_is_drawn() {
+        use crate::tui::symbols::Symbols;
+        use ratatui::symbols::border;
+        let symbols = Symbols {
+            border: border::DOUBLE,
+            ..Symbols::unicode()
+        };
+        let text = screen(&render(&app().with_symbols(symbols), 1_000));
+        assert!(text.contains('╔') && text.contains('═'), "{text}");
+        assert!(!text.contains('┌'), "{text}");
     }
 
     #[test]
