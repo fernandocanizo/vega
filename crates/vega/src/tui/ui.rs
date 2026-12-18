@@ -775,9 +775,9 @@ fn tree_item(app: &App, row: &Row) -> ListItem<'static> {
         .as_ref()
         .is_some_and(|design| !design.read_only());
     let checkbox = if app.is_selected(&row.node.path) {
-        "☑ "
+        "✓ "
     } else {
-        "☐ "
+        "· "
     };
     let marker = match row.node.kind {
         NodeKind::Composite if row.expanded => "▾ ",
@@ -1335,12 +1335,12 @@ mod tests {
         assert!(text.contains("Variables"));
         assert!(text.contains("Select fields with Space"));
         assert!(text.contains("No variables"));
-        assert!(text.contains("☐ id: ID!"));
+        assert!(text.contains("· id: ID!"));
 
         press_key(&mut app, KeyCode::Down);
         press_key(&mut app, KeyCode::Char(' '));
         let text = screen(&render(&app, 1_000));
-        assert!(text.contains("☑ id: ID!"));
+        assert!(text.contains("✓ id: ID!"));
         assert!(text.contains("query Me {"));
         assert!(!text.contains("Select fields with Space"));
     }
@@ -1371,7 +1371,8 @@ mod tests {
         assert!(text.contains("Details"));
         assert!(text.contains("• title: String!"));
         assert!(!text.contains("Variables"));
-        assert!(!text.contains("☐"));
+        assert!(!text.contains("· title: String!"));
+        assert!(!text.contains("✓"));
     }
 
     #[test]
@@ -1415,11 +1416,11 @@ mod tests {
         press_key(&mut app, KeyCode::Down);
         press_key(&mut app, KeyCode::Right);
         let text = screen(&render(&app, 1_000));
-        assert!(text.contains("☐ role: Role"));
-        assert!(text.contains("☐ limit: Int! = 10"));
+        assert!(text.contains("· role: Role"));
+        assert!(text.contains("· limit: Int! = 10"));
         press_key(&mut app, KeyCode::Down);
         press_key(&mut app, KeyCode::Char(' '));
-        assert!(screen(&render(&app, 1_000)).contains("☑ role: Role"));
+        assert!(screen(&render(&app, 1_000)).contains("✓ role: Role"));
     }
 
     #[test]
