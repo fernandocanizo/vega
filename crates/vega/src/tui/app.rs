@@ -1303,7 +1303,7 @@ impl App {
             design.cursor = index;
         } else if let Some(index) = first_match(&rows, &text, 0) {
             design.cursor = index;
-            self.notice = Some("No more matches · wrapped to the first".to_string());
+            self.notice = Some(self.symbols.text("No more matches · wrapped to the first"));
         } else {
             self.notice = Some(format!("No match for \"{text}\""));
         }
@@ -1724,6 +1724,8 @@ impl App {
         if let Some(notice) = &self.notice {
             return (notice.clone(), StatusLevel::Notice);
         }
+        // Only the separators are replaced: the server label and error text are data.
+        let sep = self.symbols.separator;
         if let Some(find) = self
             .design
             .as_ref()
@@ -1732,10 +1734,14 @@ impl App {
         {
             let missed =
                 !find.text.is_empty() && first_match(&self.design_rows(), &find.text, 0).is_none();
-            let suffix = if missed { " · no match" } else { "" };
+            let suffix = if missed {
+                format!(" {sep} no match")
+            } else {
+                String::new()
+            };
             return (
                 format!(
-                    "Find: {}{}{suffix} · Enter to stop",
+                    "Find: {}{}{suffix} {sep} Enter to stop",
                     find.text, self.symbols.cursor
                 ),
                 StatusLevel::Typing,
@@ -1751,25 +1757,29 @@ impl App {
             StatusLevel::Fresh
         };
         let mut text = format!(
-            "{} · schema fetched {} ago",
+            "{} {sep} schema fetched {} ago",
             self.server_label(),
             format_age(age)
         );
+        let keys = self
+            .symbols
+            .text("Ctrl-R refresh · Ctrl-K connection · Ctrl-P profiles");
+        let retry = self
+            .symbols
+            .text("Ctrl-R retry · Ctrl-K connection · Ctrl-P profiles");
         match &self.refresh {
-            RefreshState::Idle => {
-                text.push_str(" · Ctrl-R refresh · Ctrl-K connection · Ctrl-P profiles")
-            }
-            RefreshState::Running => text.push_str(" · refreshing…"),
+            RefreshState::Idle => text.push_str(&format!(" {sep} {keys}")),
+            RefreshState::Running => text.push_str(&format!(" {sep} refreshing...")),
             RefreshState::CacheWriteFailed(message) => {
                 let first_line = message.lines().next().unwrap_or("");
                 text.push_str(&format!(
-                    " · schema updated but the cache could not be written: {first_line} · Ctrl-R refresh · Ctrl-K connection · Ctrl-P profiles"
+                    " {sep} schema updated but the cache could not be written: {first_line} {sep} {keys}"
                 ));
             }
             RefreshState::Failed(message) => {
                 let first_line = message.lines().next().unwrap_or("");
                 text.push_str(&format!(
-                    " · Ctrl-R retry · Ctrl-K connection · Ctrl-P profiles · refresh failed: {first_line}"
+                    " {sep} {retry} {sep} refresh failed: {first_line}"
                 ));
             }
         }
@@ -1780,21 +1790,24 @@ impl App {
     fn status_without_schema(&self) -> (String, StatusLevel) {
         if self.settings.uri.is_empty() {
             return (
-                "no endpoint · Ctrl-K connection · Ctrl-P profiles".to_string(),
+                self.symbols
+                    .text("no endpoint · Ctrl-K connection · Ctrl-P profiles"),
                 StatusLevel::Notice,
             );
         }
+        let sep = self.symbols.separator;
+        let keys = self.symbols.text("Ctrl-K connection · Ctrl-P profiles");
         let text = match &self.refresh {
-            RefreshState::Running => format!("{} · loading the schema…", self.server_label()),
+            RefreshState::Running => format!("{} {sep} loading the schema...", self.server_label()),
             RefreshState::Failed(message) => {
                 let first_line = message.lines().next().unwrap_or("");
                 format!(
-                    "{} · Ctrl-K connection · Ctrl-P profiles · Ctrl-R retry · could not load the schema: {first_line}",
+                    "{} {sep} {keys} {sep} Ctrl-R retry {sep} could not load the schema: {first_line}",
                     self.server_label()
                 )
             }
             _ => format!(
-                "{} · no schema loaded · Ctrl-K connection · Ctrl-P profiles · Ctrl-R load",
+                "{} {sep} no schema loaded {sep} {keys} {sep} Ctrl-R load",
                 self.server_label()
             ),
         };

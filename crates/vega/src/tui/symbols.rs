@@ -63,6 +63,30 @@ symbols! {
     quote_open: '‹', '<';
     quote_close: '›', '>';
     points_at: '←', '<';
+    separator: '·', '|';
+    key_up: '↑', '^';
+    key_down: '↓', 'v';
+    key_left: '←', '<';
+    key_right: '→', '>';
+}
+
+impl Symbols {
+    /// One of the UI's own texts (a hint, a key name, a title), written with the Unicode
+    /// separator and arrow keys, redrawn with this set. Never pass text that holds data:
+    /// what a server or the user wrote is shown as it is.
+    pub fn text(&self, template: &str) -> String {
+        template
+            .chars()
+            .map(|c| match c {
+                '·' => self.separator,
+                '↑' => self.key_up,
+                '↓' => self.key_down,
+                '←' => self.key_left,
+                '→' => self.key_right,
+                other => other,
+            })
+            .collect()
+    }
 }
 
 impl Default for Symbols {
@@ -114,19 +138,6 @@ pub fn resolve(config: &TuiConfig, detected: Mode) -> anyhow::Result<Symbols> {
         Mode::Ascii => Symbols::ascii(),
     };
     symbols.configure(&config.symbols, mode == Mode::Ascii)?;
-    // Symbols the UI does not read from the set yet are checked all the same.
-    let configured = &config.symbols;
-    for (key, value) in [
-        ("separator", &configured.separator),
-        ("key_up", &configured.key_up),
-        ("key_down", &configured.key_down),
-        ("key_left", &configured.key_left),
-        ("key_right", &configured.key_right),
-    ] {
-        if let Some(value) = value {
-            one_cell(key, value)?;
-        }
-    }
     Ok(symbols)
 }
 
@@ -214,7 +225,27 @@ mod tests {
             (a.truncated, a.quote_open, a.quote_close, a.points_at),
             ('~', '<', '>', '<')
         );
+        assert_eq!(
+            (u.separator, u.key_up, u.key_down, u.key_left, u.key_right),
+            ('·', '↑', '↓', '←', '→')
+        );
+        assert_eq!(
+            (a.separator, a.key_up, a.key_down, a.key_left, a.key_right),
+            ('|', '^', 'v', '<', '>')
+        );
         assert_eq!(Symbols::default(), u);
+    }
+
+    #[test]
+    fn templates_are_rewritten_with_the_set() {
+        let ascii = Symbols::ascii();
+        assert_eq!(ascii.text("↑↓ move · Enter edit"), "^v move | Enter edit");
+        assert_eq!(ascii.text("← / →"), "< / >");
+        assert_eq!(
+            Symbols::unicode().text("↑↓ move · Enter edit"),
+            "↑↓ move · Enter edit"
+        );
+        assert_eq!(ascii.text("• ✓ … plain"), "• ✓ … plain");
     }
 
     #[test]
@@ -250,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn a_symbol_that_is_not_drawn_yet_is_still_checked() {
+    fn every_key_is_checked() {
         let mut config = config(Charset::Unicode);
         config.symbols.key_right = Some("->".to_string());
         let error = resolve(&config, Mode::Unicode).unwrap_err().to_string();

@@ -109,7 +109,7 @@ fn draw_help(frame: &mut Frame, area: Rect, app: &App) {
         lines.extend(keys.iter().map(|(keys, description)| {
             Line::from(vec![
                 Span::styled(
-                    format!("{keys:<key_width$}"),
+                    format!("{:<key_width$}", app.symbols().text(keys)),
                     Style::default().add_modifier(Modifier::BOLD),
                 ),
                 Span::raw(format!("  {description}")),
@@ -206,10 +206,10 @@ fn draw_connection(frame: &mut Frame, area: Rect, modal: &Modal, symbols: &Symbo
     let dim = Style::default().fg(Color::DarkGray);
     let footer = match modal.error() {
         Some(message) => Line::styled(message.to_string(), Style::default().fg(Color::Red)),
-        None => Line::styled("Ctrl-T show secret · Ctrl-N add row", dim),
+        None => Line::styled(symbols.text("Ctrl-T show secret · Ctrl-N add row"), dim),
     };
     let hint = Line::styled(
-        "Tab next · Enter connect · Ctrl-S save · Ctrl-P profiles · Esc cancel",
+        symbols.text("Tab next · Enter connect · Ctrl-S save · Ctrl-P profiles · Esc cancel"),
         dim,
     );
     frame.render_widget(Paragraph::new(vec![footer, hint]), rows[3]);
@@ -292,7 +292,7 @@ fn draw_picker(frame: &mut Frame, area: Rect, picker: &Picker, symbols: &Symbols
         _ => Line::raw(""),
     };
     let hint = Line::styled(
-        "↑↓ move · Enter connect · e edit · n new · d delete · Esc close",
+        symbols.text("↑↓ move · Enter connect · e edit · n new · d delete · Esc close"),
         Style::default().fg(Color::DarkGray),
     );
     frame.render_widget(Paragraph::new(vec![question, hint]), rows[1]);
@@ -423,10 +423,10 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App, now: u64) {
 }
 
 fn draw_search(frame: &mut Frame, area: Rect, app: &App) {
-    let block = pane(
-        "Search (type to filter · Enter/→ open · Ctrl-Q quit · ? help)",
-        !overlay_open(app),
-    );
+    let title = app
+        .symbols()
+        .text("Search (type to filter · Enter/→ open · Ctrl-Q quit · ? help)");
+    let block = pane(&title, !overlay_open(app));
     frame.render_widget(Paragraph::new(app.query.as_str()).block(block), area);
     if let Some(position) = search_cursor(app, area) {
         frame.set_cursor_position(position);
@@ -520,7 +520,10 @@ fn hinted_pane<'a>(app: &App, focus: Focus, title: &'a str, width: u16) -> Block
         .find(|hint| hint.chars().count() <= room);
     match hint {
         Some(hint) => {
-            let hint = Span::styled(*hint, Style::default().add_modifier(Modifier::DIM));
+            let hint = Span::styled(
+                app.symbols().text(hint),
+                Style::default().add_modifier(Modifier::DIM),
+            );
             block.title_top(Line::from(hint).right_aligned())
         }
         None => block,
@@ -557,19 +560,24 @@ fn draw_response(frame: &mut Frame, area: Rect, app: &App) {
     };
     let red = Style::default().fg(Color::Red);
     let dim = Style::default().fg(Color::DarkGray);
+    let symbols = app.symbols();
     let (title, title_style, lines): (String, Style, Vec<Line>) = match &run.state {
         RunState::Running => (
-            "Response · running…".to_string(),
+            symbols.text("Response · running..."),
             Style::default(),
-            vec![Line::styled("Waiting for the server…", dim)],
+            vec![Line::styled("Waiting for the server...", dim)],
         ),
         RunState::Failed(message) => (
-            "Response · failed".to_string(),
+            symbols.text("Response · failed"),
             red,
             vec![Line::styled(message.clone(), red)],
         ),
         RunState::Done(view) => {
-            let title = format!("Response · HTTP {} · {} ms", view.status, view.elapsed_ms);
+            let sep = symbols.separator;
+            let title = format!(
+                "Response {sep} HTTP {} {sep} {} ms",
+                view.status, view.elapsed_ms
+            );
             let style = if view.ok() { Style::default() } else { red };
             let lines = view
                 .body_lines()
@@ -1726,6 +1734,83 @@ mod tests {
         let text = screen(&render(&app, 1_000));
         assert!(text.contains("error: boom"));
         assert!(text.contains("null"));
+    }
+
+    /// The screens of the UI, drawn with the ASCII set.
+    fn ascii_screens() -> Vec<String> {
+        use crate::tui::symbols::Symbols;
+        let ascii = |app: App| app.with_symbols(Symbols::ascii());
+        let mut screens = Vec::new();
+        let mut shot = |app: &App| screens.push(screen(&render(app, 1_000)));
+
+        let mut browse = ascii(app());
+        shot(&browse);
+        browse.help_open = true;
+        shot(&browse);
+
+        let mut design = ascii(design_app_on("me"));
+        press_key(&mut design, KeyCode::Down);
+        press_key(&mut design, KeyCode::Char(' '));
+        shot(&design);
+        press_key(&mut design, KeyCode::Tab);
+        shot(&design);
+        press_key(&mut design, KeyCode::Tab);
+        shot(&design);
+        design.help_open = true;
+        shot(&design);
+
+        let mut run = ascii(running_app());
+        shot(&run);
+        run.apply_run_result(1, Ok(view_of(200, r#"{"data":{"me":null}}"#)));
+        shot(&run);
+
+        let mut modal = ascii(App::empty(empty_settings()));
+        shot(&modal);
+        key(&mut modal, KeyCode::Tab);
+        shot(&modal);
+
+        let mut picker = ascii(app());
+        picker.open_picker(vec![
+            entry("staging", "https://s/graphql", Kind::ApiKey),
+            entry("open", "https://o/graphql", Kind::NoAuth),
+        ]);
+        shot(&picker);
+        screens
+    }
+
+    fn is_box_drawing(c: char) -> bool {
+        ('\u{2500}'..='\u{257F}').contains(&c)
+    }
+
+    #[test]
+    fn ascii_mode_draws_only_ascii_from_vega_itself() {
+        for text in ascii_screens() {
+            let stray: String = text
+                .chars()
+                .filter(|c| !c.is_ascii() && !is_box_drawing(*c))
+                .collect();
+            assert!(stray.is_empty(), "{stray:?} in {text}");
+        }
+    }
+
+    #[test]
+    fn data_is_not_rewritten_in_ascii_mode() {
+        use crate::tui::symbols::Symbols;
+        let mut app = running_app().with_symbols(Symbols::ascii());
+        app.apply_run_result(1, Ok(view_of(200, r#"{"data":{"me":"a · b → c"}}"#)));
+        let text = screen(&render(&app, 1_000));
+        assert!(text.contains("a · b → c"), "{text}");
+    }
+
+    #[test]
+    fn running_text_ends_with_three_dots_in_both_modes() {
+        use crate::tui::symbols::Symbols;
+        for symbols in [Symbols::unicode(), Symbols::ascii()] {
+            let text = screen(&render(&running_app().with_symbols(symbols), 1_000));
+            assert!(text.contains("running..."), "{text}");
+            assert!(text.contains("Waiting for the server..."), "{text}");
+            assert!(!text.contains('…'), "{text}");
+        }
     }
 
     #[test]
